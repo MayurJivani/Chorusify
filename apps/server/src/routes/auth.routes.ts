@@ -8,11 +8,20 @@ import { hashPassword, verifyPassword } from '../auth/password';
 import { bindUserToSession, destroySession } from '../auth/session';
 import { mergeGuestStatsIntoUser } from '../services/statsService';
 import { validate } from '../middleware/validate';
-import { authRateLimiter } from '../middleware/rateLimiters';
+import { authRateLimiter, emailRateLimiter } from '../middleware/rateLimiters';
 import { generateCsrfToken } from '../middleware/csrf';
 import { asyncHandler } from '../middleware/asyncHandler';
-import { createResetToken, resetPassword, ResetError } from '../services/passwordResetService';
+import {
+  consumeEmailToken,
+  createEmailToken,
+  resetPassword,
+  ResetError,
+  TOKEN_TTL_MINUTES,
+  type TokenKind,
+} from '../services/passwordResetService';
 import { env } from '../env';
+import { logger } from '../logger';
+import { createMailer, layout, passwordReset, type Mail } from '../mail/mailer';
 import { isOffensiveName } from '../utils/nameFilter';
 import { effectiveRole, isAdminEmail } from '../auth/roles';
 import {
@@ -125,27 +134,88 @@ authRouter.post(
   }),
 );
 
-const forgotSchema = z.object({ email: z.string().trim().toLowerCase().email() });
+const mailer = createMailer({ apiKey: env.BREVO_API_KEY, from: env.MAIL_FROM, app: 'Chorusify' });
+
+const emailLinks: Record<TokenKind, { page: string; mail: (url: string) => Mail }> = {
+  reset: {
+    page: 'reset-password',
+    mail: (url) => passwordReset({ app: 'Chorusify', url, minutes: TOKEN_TTL_MINUTES.reset }),
+  },
+  magic: {
+    page: 'magic-link',
+    mail: (url) =>
+      layout({
+        app: 'Chorusify',
+        subject: 'Your Chorusify sign-in link',
+        title: 'Sign in to Chorusify',
+        lines: [
+          'Someone asked for a sign-in link for this account. Use the button below to log in.',
+        ],
+        button: { label: 'Log in', url },
+        note: `The link works for ${TOKEN_TTL_MINUTES.magic} minutes and only once. If it was not you, ignore this email.`,
+      }),
+  },
+};
+
+/** Mints a token and mails it. The caller answers the same 200 whatever happens here. */
+async function sendEmailLink(email: string, kind: TokenKind): Promise<void> {
+  const token = await createEmailToken(email, kind);
+  if (!token) return;
+  // Token in the fragment: it never reaches a server, and a mail scanner fetching the page with GET
+  // cannot spend it because only the page's POST does.
+  const url = `${env.PUBLIC_URL}/${emailLinks[kind].page}#${token}`;
+  // Only when NODE_ENV is *explicitly* development: NODE_ENV defaults to production, so a deploy
+  // that forgot to set it never writes a working link to the logs.
+  if (!mailer.enabled && env.NODE_ENV === 'development') logger.info(`[mail] ${kind} link: ${url}`);
+  // Not awaited, so response time does not hint at whether the account exists.
+  void mailer
+    .send(email, emailLinks[kind].mail(url))
+    .catch((err: unknown) => logger.error({ err, kind }, 'Sending email link failed'));
+}
+
+const emailRequestSchema = z.object({ email: z.string().trim().toLowerCase().email().max(254) });
+
+for (const [path, kind] of [
+  ['/forgot-password', 'reset'],
+  ['/magic-link', 'magic'],
+] as const) {
+  authRouter.post(
+    path,
+    authRateLimiter,
+    validate(emailRequestSchema),
+    emailRateLimiter,
+    asyncHandler(async (req, res) => {
+      const { email } = req.body as z.infer<typeof emailRequestSchema>;
+      await sendEmailLink(email, kind);
+      // Always 200 to prevent email enumeration.
+      res.json({ ok: true });
+    }),
+  );
+}
+
+const magicSchema = z.object({ token: z.string().min(1).max(128) });
 
 authRouter.post(
-  '/forgot-password',
+  '/magic-link/verify',
   authRateLimiter,
-  validate(forgotSchema),
+  validate(magicSchema),
   asyncHandler(async (req, res) => {
-    const { email } = req.body as z.infer<typeof forgotSchema>;
-    const token = await createResetToken(email);
-
-    // Only ever echoed back when NODE_ENV is *explicitly* development. Checking `!== production`
-    // here would fail open: NODE_ENV defaults to development, so any deploy that forgot to set it
-    // would hand a working reset token for any email to whoever asked, admins included.
-    if (env.NODE_ENV === 'development' && token) {
-      res.json({ ok: true, resetToken: token });
+    const { token } = req.body as z.infer<typeof magicSchema>;
+    const userId = await consumeEmailToken(token, 'magic');
+    const user = userId
+      ? (await db.select().from(users).where(eq(users.id, userId)).limit(1))[0]
+      : undefined;
+    if (!user) {
+      res.status(401).json({ error: 'Invalid or expired sign-in link' });
       return;
     }
 
-    // Always 200 to prevent email enumeration. In production this would send an email.
-    // TODO: integrate an email provider (Resend, SES, etc.)
-    res.json({ ok: true });
+    // Same steps as /login.
+    await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
+    await bindUserToSession(req, res, user.id);
+    const csrfToken = generateCsrfToken(req, res, { overwrite: true });
+
+    res.json({ user: toPublicUser(user), csrfToken });
   }),
 );
 

@@ -52,6 +52,18 @@ const envSchema = z.object({
     .string()
     .default('false')
     .transform((value) => value === 'true'),
+  // Mail (password reset, sign-in links) goes through Brevo. Without a key nothing is sent.
+  BREVO_API_KEY: z.string().optional(),
+  MAIL_FROM: z
+    .string()
+    .optional()
+    .transform((value) => value || undefined),
+  // Origin the emailed links point at, no trailing slash.
+  PUBLIC_URL: z
+    .string()
+    .url()
+    .default('http://localhost:5174')
+    .transform((value) => value.replace(/\/+$/, '')),
 });
 
 export type Env = z.infer<typeof envSchema>;

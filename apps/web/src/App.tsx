@@ -62,6 +62,7 @@ const MultiplayerRoomPage = page(
 );
 const FriendsPage = page(() => import('./routes/FriendsPage'), 'FriendsPage');
 const ForgotPasswordPage = page(() => import('./routes/ForgotPasswordPage'), 'ForgotPasswordPage');
+const MagicLinkPage = page(() => import('./routes/MagicLinkPage'), 'MagicLinkPage');
 const ProfilePage = page(() => import('./routes/ProfilePage'), 'ProfilePage');
 const FandomsPage = page(() => import('./routes/FandomsPage'), 'FandomsPage');
 const FandomDetailPage = page(() => import('./routes/FandomDetailPage'), 'FandomDetailPage');
@@ -110,6 +111,8 @@ const router = createBrowserRouter([
       { path: '/fandom/:deezerArtistId', element: <FandomDetailPage /> },
       { path: '/friends', element: <FriendsPage /> },
       { path: '/forgot-password', element: <ForgotPasswordPage /> },
+      { path: '/reset-password', element: <ForgotPasswordPage /> },
+      { path: '/magic-link', element: <MagicLinkPage /> },
       { path: '/profile', element: <ProfilePage /> },
       // Catch-all. Inside RootLayout so a mistyped URL still gets the nav and a way back,
       // rather than react-router's bare default error screen.

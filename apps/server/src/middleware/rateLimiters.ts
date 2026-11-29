@@ -32,6 +32,17 @@ export const authRateLimiter = rateLimit({
   message: { error: 'Too many attempts. Please try again later.' },
 });
 
+// Reset and sign-in link requests also count per address, so one inbox cannot be flooded from many
+// IPs. Runs after validate(), which has already lowercased and trimmed the email.
+export const emailRateLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: isTest ? 100_000 : 5,
+  standardHeaders: true,
+  keyGenerator: (req) => `${req.path}:${String(req.body?.email)}`,
+  legacyHeaders: false,
+  message: { error: 'Too many attempts. Please try again later.' },
+});
+
 export const guessRateLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: isTest ? 100_000 : 20,

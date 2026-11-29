@@ -599,16 +599,18 @@ export const messages = pgTable(
 );
 
 /**
- * Password reset tokens.
+ * Emailed tokens: password reset and magic sign-in links.
  *
- * Short-lived (1 hour), single-use, hashed in the database so a leaked row doesn't grant access.
+ * Short-lived, single-use, hashed in the database so a leaked row doesn't grant access.
  */
 export const passwordResetTokens = pgTable('password_reset_tokens', {
   id: serial('id').primaryKey(),
   userId: text('user_id')
     .notNull()
     .references(() => users.id, { onDelete: 'cascade' }),
-  tokenHash: text('token_hash').notNull(),
+  // 'reset' (1 hour) or 'magic' (sign-in link, 15 minutes). Neither kind works as the other.
+  kind: text('kind').notNull().default('reset'),
+  tokenHash: text('token_hash').notNull().unique(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   usedAt: timestamp('used_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

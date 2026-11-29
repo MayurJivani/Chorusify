@@ -28,6 +28,9 @@ export function LoginPage() {
           <Link to="/forgot-password" className="text-xs text-slate-500 hover:text-slate-300">
             Forgot password?
           </Link>
+          <Link to="/magic-link" className="text-xs text-slate-500 hover:text-slate-300">
+            Email me a sign-in link
+          </Link>
           <p className="text-sm text-slate-400">
             No account?{' '}
             <Link to="/register" className="font-medium text-chorusify-accent2 hover:underline">

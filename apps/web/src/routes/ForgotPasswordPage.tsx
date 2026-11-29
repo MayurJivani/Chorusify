@@ -1,23 +1,52 @@
-import { useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { forgotPassword, resetPassword } from '../api/auth';
 import { usePageTitle } from '../hooks/usePageTitle';
 
+/** Emailed links carry the token in the fragment. Read it once, then drop it from the address bar
+ *  and history so it is not left lying around. */
+// eslint-disable-next-line react-refresh/only-export-components -- small helper shared with MagicLinkPage
+export function useHashToken(): string {
+  const [token] = useState(() => window.location.hash.slice(1));
+  useEffect(() => {
+    if (window.location.hash) {
+      window.history.replaceState(window.history.state, '', window.location.pathname);
+    }
+  }, []);
+  return token;
+}
+
 export function ForgotPasswordPage() {
   usePageTitle('Reset Password');
 
-  const [params] = useSearchParams();
-  const tokenFromUrl = params.get('token');
+  const token = useHashToken();
 
-  if (tokenFromUrl) {
-    return <ResetForm token={tokenFromUrl} />;
+  if (token) {
+    return <ResetForm token={token} />;
   }
 
-  return <RequestForm />;
+  return (
+    <RequestForm
+      title="Reset password"
+      button="Send reset link"
+      sentText="If an account exists with that email, you'll receive a reset link."
+      send={forgotPassword}
+    />
+  );
 }
 
-function RequestForm() {
+export function RequestForm({
+  title,
+  button,
+  sentText,
+  send,
+}: {
+  title: string;
+  button: string;
+  sentText: string;
+  send: (email: string) => Promise<unknown>;
+}) {
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState(false);
   const [error, setError] = useState('');
@@ -28,7 +57,7 @@ function RequestForm() {
     setError('');
     setLoading(true);
     try {
-      await forgotPassword(email);
+      await send(email);
       setSent(true);
     } catch (err: unknown) {
       setError((err as Error).message);
@@ -44,14 +73,12 @@ function RequestForm() {
         animate={{ opacity: 1, y: 0 }}
         className="text-2xl font-extrabold gradient-text"
       >
-        Reset password
+        {title}
       </motion.h1>
 
       {sent ? (
         <div className="flex flex-col items-center gap-3 text-center">
-          <p className="text-sm text-slate-300">
-            If an account exists with that email, you'll receive a reset link.
-          </p>
+          <p className="text-sm text-slate-300">{sentText}</p>
           <Link to="/login" className="text-sm text-chorusify-accent hover:underline">
             Back to login
           </Link>
@@ -72,7 +99,7 @@ function RequestForm() {
             disabled={loading}
             className="w-full rounded-xl bg-chorusify-accent py-3 text-sm font-semibold text-white transition-colors hover:bg-chorusify-accent/80 disabled:opacity-50"
           >
-            {loading ? 'Sending...' : 'Send reset link'}
+            {loading ? 'Sending...' : button}
           </button>
           <Link to="/login" className="text-center text-xs text-slate-500 hover:text-slate-300">
             Back to login

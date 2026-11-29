@@ -21,10 +21,18 @@ export function logout(): Promise<{ ok: boolean; csrfToken: string }> {
   return apiRequest('/auth/logout', { method: 'POST' });
 }
 
-export function forgotPassword(email: string): Promise<{ ok: true; resetToken?: string }> {
+export function forgotPassword(email: string): Promise<{ ok: true }> {
   return apiRequest('/auth/forgot-password', { method: 'POST', body: { email } });
 }
 
 export function resetPassword(token: string, password: string): Promise<{ ok: true }> {
   return apiRequest('/auth/reset-password', { method: 'POST', body: { token, password } });
+}
+
+export function requestMagicLink(email: string): Promise<{ ok: true }> {
+  return apiRequest('/auth/magic-link', { method: 'POST', body: { email } });
+}
+
+export function verifyMagicLink(token: string): Promise<AuthResponse> {
+  return apiRequest<AuthResponse>('/auth/magic-link/verify', { method: 'POST', body: { token } });
 }

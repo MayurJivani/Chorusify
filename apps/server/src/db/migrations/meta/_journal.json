@@ -141,6 +141,13 @@
       "when": 1793899073434,
       "tag": "0019_trial_in_playlist",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795918912530,
+      "tag": "0020_email_link_tokens",
+      "breakpoints": true
     }
   ]
 }
