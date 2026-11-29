@@ -167,10 +167,7 @@ async function sendEmailLink(email: string, kind: TokenKind): Promise<void> {
   // Only when NODE_ENV is *explicitly* development: NODE_ENV defaults to production, so a deploy
   // that forgot to set it never writes a working link to the logs.
   if (!mailer.enabled && env.NODE_ENV === 'development') logger.info(`[mail] ${kind} link: ${url}`);
-  // Not awaited, so response time does not hint at whether the account exists.
-  void mailer
-    .send(email, emailLinks[kind].mail(url))
-    .catch((err: unknown) => logger.error({ err, kind }, 'Sending email link failed'));
+  await mailer.send(email, emailLinks[kind].mail(url));
 }
 
 const emailRequestSchema = z.object({ email: z.string().trim().toLowerCase().email().max(254) });
@@ -186,8 +183,11 @@ for (const [path, kind] of [
     emailRateLimiter,
     asyncHandler(async (req, res) => {
       const { email } = req.body as z.infer<typeof emailRequestSchema>;
-      await sendEmailLink(email, kind);
-      // Always 200 to prevent email enumeration.
+      // Not awaited: the token queries and the send only run for a known account, so waiting on
+      // them would let response time reveal whether it exists. Always 200 for the same reason.
+      void sendEmailLink(email, kind).catch((err: unknown) =>
+        logger.error({ err, kind }, 'Sending email link failed'),
+      );
       res.json({ ok: true });
     }),
   );

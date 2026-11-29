@@ -26,7 +26,7 @@ export function MagicLinkPage() {
 }
 
 function MagicLanding({ token }: { token: string }) {
-  const { refreshUser } = useSession();
+  const { loading, refreshUser } = useSession();
   const navigate = useNavigate();
   const { toast } = useToast();
   const [error, setError] = useState('');
@@ -34,7 +34,9 @@ function MagicLanding({ token }: { token: string }) {
   const started = useRef(false);
 
   useEffect(() => {
-    if (started.current) return;
+    // Wait for the provider's CSRF prime and first getMe, or the POST lacks its CSRF header and a
+    // late getMe with the old guest cookie can replace the new session cookie.
+    if (loading || started.current) return;
     started.current = true;
     verifyMagicLink(token)
       .then(async () => {
@@ -43,7 +45,7 @@ function MagicLanding({ token }: { token: string }) {
         navigate('/', { replace: true });
       })
       .catch((err: unknown) => setError((err as Error).message));
-  }, [token, refreshUser, toast, navigate]);
+  }, [loading, token, refreshUser, toast, navigate]);
 
   return (
     <div className="mx-auto flex min-h-full max-w-sm flex-col items-center justify-center gap-4 px-4 py-8 text-center">

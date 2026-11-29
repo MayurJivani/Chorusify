@@ -6,6 +6,26 @@ import { db } from '../../src/db/client';
 import { users, sessions, passwordResetTokens } from '../../src/db/schema';
 
 const sent = vi.hoisted(() => [] as { to: string; text: string }[]);
+// Lets a test hold the token queries, and lets requestLink wait for the background work.
+const tokens = vi.hoisted(() => ({
+  gate: null as Promise<void> | null,
+  pending: [] as Promise<unknown>[],
+}));
+
+vi.mock('../../src/services/passwordResetService', async (importActual) => {
+  const actual = await importActual<typeof import('../../src/services/passwordResetService')>();
+  return {
+    ...actual,
+    createEmailToken: (...args: Parameters<typeof actual.createEmailToken>) => {
+      const p = (async () => {
+        await tokens.gate;
+        return actual.createEmailToken(...args);
+      })();
+      tokens.pending.push(p);
+      return p;
+    },
+  };
+});
 
 vi.mock('../../src/mail/mailer', async (importActual) => {
   const actual = await importActual<typeof import('../../src/mail/mailer')>();
@@ -49,7 +69,8 @@ async function register(email: string) {
 async function requestLink(path: string, email: string) {
   const { agent, csrf } = await csrfAgent();
   const res = await agent.post(`/api/auth/${path}`).set('X-CSRF-Token', csrf).send({ email });
-  await new Promise((resolve) => setTimeout(resolve, 10)); // send() is not awaited by the route
+  await Promise.all(tokens.pending); // the route does not await the token or the send
+  await new Promise((resolve) => setTimeout(resolve, 10));
   const token = /#([A-Za-z0-9_-]{43})/.exec(sent.at(-1)?.text ?? '')?.[1];
   return { res, token };
 }
@@ -71,6 +92,25 @@ describe('email links', () => {
       expect(unknown.res.body).toEqual(known.res.body);
     }
     expect(sent).toHaveLength(0);
+  });
+
+  it('answers before the token queries finish', async () => {
+    await register('slow@example.com');
+    let release!: () => void;
+    tokens.gate = new Promise((resolve) => (release = resolve));
+    try {
+      const { agent, csrf } = await csrfAgent();
+      const res = await agent
+        .post('/api/auth/magic-link')
+        .set('X-CSRF-Token', csrf)
+        .send({ email: 'slow@example.com' })
+        .timeout(2000);
+      expect(res.status).toBe(200);
+    } finally {
+      tokens.gate = null;
+      release();
+      await Promise.all(tokens.pending);
+    }
   });
 
   it('links point at the page with the token in the fragment', async () => {
