@@ -64,6 +64,8 @@ const envSchema = z.object({
     .url()
     .default('http://localhost:5174')
     .transform((value) => value.replace(/\/+$/, '')),
+  // Futile Club, the "Sign in with Futile Club" identity provider.
+  CLUB_URL: z.string().url().default('https://club.futile.studio'),
 });
 
 export type Env = z.infer<typeof envSchema>;

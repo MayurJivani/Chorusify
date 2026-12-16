@@ -12,6 +12,7 @@ import { searchRateLimiter } from './middleware/rateLimiters';
 import { getPublicGameConfig } from './services/settingsService';
 import { renderIndexWithPreview } from './middleware/ogTags';
 import { authRouter } from './routes/auth.routes';
+import { clubRouter } from './routes/club.routes';
 import { songsRouter } from './routes/songs.routes';
 import { puzzleRouter } from './routes/puzzle.routes';
 import { statsRouter } from './routes/stats.routes';
@@ -107,6 +108,9 @@ export function createApp(): Express {
       next(err);
     }
   });
+
+  // Top-level browser navigations (redirects to and from Club), so no CSRF header to check.
+  app.use('/auth/club', clubRouter);
 
   app.use(doubleCsrfProtection);
 

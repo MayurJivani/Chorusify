@@ -82,6 +82,8 @@ export const users = pgTable('users', {
   ratedDuels: integer('rated_duels').notNull().default(0),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
+  // Futile Club account id (the SSO token's `sub`). Null until the player signs in with Club.
+  clubSub: text('club_sub').unique(),
 });
 
 export interface PlaylistTrack {

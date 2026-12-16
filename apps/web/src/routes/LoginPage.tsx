@@ -31,6 +31,9 @@ export function LoginPage() {
           <Link to="/magic-link" className="text-xs text-slate-500 hover:text-slate-300">
             Email me a sign-in link
           </Link>
+          <a href="/auth/club/start" className="text-xs text-slate-500 hover:text-slate-300">
+            Sign in with Futile Club
+          </a>
           <p className="text-sm text-slate-400">
             No account?{' '}
             <Link to="/register" className="font-medium text-chorusify-accent2 hover:underline">

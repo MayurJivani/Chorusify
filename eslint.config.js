@@ -40,7 +40,7 @@ export default [
     },
   },
   {
-    files: ['scripts/**/*.js', 'apps/server/src/mail/*.js'],
+    files: ['scripts/**/*.js', 'apps/server/src/mail/*.js', 'apps/server/src/auth/*.js'],
     languageOptions: {
       globals: { ...globals.node, ...globals.es2022 },
       ecmaVersion: 'latest',
