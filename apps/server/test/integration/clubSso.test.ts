@@ -106,13 +106,15 @@ describe('Futile Club sign-in', () => {
     expect(row?.id).toBe(reg.body.user.id);
   });
 
-  it('links an account with the same email', async () => {
+  it('never takes over an unlinked account just because the email matches', async () => {
     const id = await insertUser('same@example.test');
-    const sub = randomUUID();
-    const { user } = await signIn(request.agent(app), { sub, email: 'Same@Example.test' });
-    expect(user?.id).toBe(id);
+    const { user } = await signIn(request.agent(app), {
+      sub: randomUUID(),
+      email: 'Same@Example.test',
+    });
+    expect(user).toBeFalsy();
     const [row] = await db.select().from(users).where(eq(users.id, id));
-    expect(row?.clubSub).toBe(sub);
+    expect(row?.clubSub).toBeNull();
   });
 
   it('creates a new user named after the Club account', async () => {

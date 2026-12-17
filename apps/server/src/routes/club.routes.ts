@@ -55,10 +55,9 @@ async function findOrCreate(req: Request, player: ClubPlayer): Promise<string> {
 
   const email = player.email.trim().toLowerCase();
   const [byEmail] = await db.select().from(users).where(eq(users.email, email)).limit(1);
-  if (byEmail) {
-    if (await link(byEmail.id, player.sub)) return byEmail.id;
-    throw new Error('account with this email is linked to another Club account');
-  }
+  // Chorusify never verified emails at sign-up, so a matching address proves nothing: sign in here first, then use Club.
+  if (byEmail)
+    throw new Error('an account with this email exists; sign in to it first to link Club');
 
   const name = player.name?.trim().slice(0, 40);
   const id = randomUUID();
