@@ -19,6 +19,26 @@ export interface LayoutParts {
   unsubscribe?: boolean;
 }
 
+export interface Theme {
+  dark?: boolean;
+  caps?: boolean;
+  /** Logo PNG file under assets/mail/ and its width at 32px tall. */
+  logo: [string, number];
+  /** Google Fonts css2 family specs. */
+  fonts?: string[];
+  bg: string;
+  card: string;
+  ink: string;
+  muted: string;
+  accent: string;
+  accentInk: string;
+  stripe?: string;
+  font: string;
+  display: string;
+}
+/** Keyed by the `app` name; unknown apps use `default`. */
+export const THEMES: Record<string, Theme>;
+
 export const DEFAULT_FROM: string;
 export function parseSender(from: string): { name?: string; email: string };
 export function layout(parts: LayoutParts): Mail;
