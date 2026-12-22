@@ -6,6 +6,8 @@ export interface PublicUser {
   isAdmin?: boolean;
   /** Same: only decides which links appear. */
   role?: 'user' | 'event_host' | 'admin';
+  /** Linked to a Futile Club account. */
+  club?: boolean;
 }
 
 export interface MeResponse {

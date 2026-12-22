@@ -27,9 +27,15 @@ const stateCookie = (req: Request) => ({
   path: '/auth/club',
 });
 
+const RETURN_COOKIE = 'club_sso_return';
+
 clubRouter.get('/start', (req, res) => {
   const { url, state } = club.start();
   res.cookie(STATE_COOKIE, state, { ...stateCookie(req), maxAge: 10 * 60 * 1000 });
+  const back = req.query.return;
+  // Same-origin paths only, so the callback cannot be turned into an open redirect.
+  if (typeof back === 'string' && /^\/(?![/\\])/.test(back) && back.length <= 200)
+    res.cookie(RETURN_COOKIE, back, { ...stateCookie(req), maxAge: 10 * 60 * 1000 });
   res.redirect(url);
 });
 
@@ -75,7 +81,9 @@ async function findOrCreate(req: Request, player: ClubPlayer): Promise<string> {
 
 clubRouter.get('/callback', async (req, res) => {
   const state = req.cookies?.[STATE_COOKIE] as string | undefined;
+  const back = (req.cookies?.[RETURN_COOKIE] as string | undefined) ?? '/';
   res.clearCookie(STATE_COOKIE, stateCookie(req));
+  res.clearCookie(RETURN_COOKIE, stateCookie(req));
   try {
     const player = await club.finish(req.query, state);
     const userId = await findOrCreate(req, player);
@@ -83,7 +91,7 @@ clubRouter.get('/callback', async (req, res) => {
     await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, userId));
     await bindUserToSession(req, res, userId);
     generateCsrfToken(req, res, { overwrite: true });
-    res.redirect(`${env.PUBLIC_URL}/`);
+    res.redirect(`${env.PUBLIC_URL}${back}`);
   } catch (err) {
     logger.warn({ err }, 'Futile Club sign-in failed');
     res.redirect(`${env.PUBLIC_URL}/?club=failed`);

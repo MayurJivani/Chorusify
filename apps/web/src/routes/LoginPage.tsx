@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { LoginForm } from '../features/auth/LoginForm';
+import { ClubButton } from '../features/auth/ClubButton';
 import { usePageTitle } from '../hooks/usePageTitle';
 
 export function LoginPage() {
@@ -25,15 +26,13 @@ export function LoginPage() {
         <LoginForm />
 
         <div className="flex flex-col items-center gap-2">
+          <ClubButton returnTo="/" />
           <Link to="/forgot-password" className="text-xs text-slate-500 hover:text-slate-300">
             Forgot password?
           </Link>
           <Link to="/magic-link" className="text-xs text-slate-500 hover:text-slate-300">
             Email me a sign-in link
           </Link>
-          <a href="/auth/club/start" className="text-xs text-slate-500 hover:text-slate-300">
-            Sign in with Futile Club
-          </a>
           <p className="text-sm text-slate-400">
             No account?{' '}
             <Link to="/register" className="font-medium text-chorusify-accent2 hover:underline">

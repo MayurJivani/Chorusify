@@ -83,6 +83,23 @@ describe('Futile Club sign-in', () => {
     expect(await db.select().from(users)).toHaveLength(0);
   });
 
+  it('returns to a same-origin path only', async () => {
+    for (const [back, end] of [
+      ['/room/ABC?x=1', '/room/ABC?x=1'],
+      ['//evil.example', '/'],
+    ]) {
+      const agent = request.agent(app);
+      const start = await agent.get('/auth/club/start').query({ return: back });
+      const state = new URL(start.headers.location as string).searchParams.get('state')!;
+      const res = await agent.get('/auth/club/callback').query({
+        token: token({ sub: randomUUID(), email: `${randomUUID()}@example.test`, nonce: state }),
+        state,
+      });
+      const { pathname, search } = new URL(res.headers.location as string);
+      expect(pathname + search).toBe(end);
+    }
+  });
+
   it('signs in the user already linked by club_sub', async () => {
     const sub = randomUUID();
     const id = await insertUser('linked@example.test', sub);

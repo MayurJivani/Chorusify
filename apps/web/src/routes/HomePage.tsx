@@ -8,6 +8,7 @@ import { useCountdownToNextPuzzle } from '../hooks/useCountdown';
 import { useSession } from '../hooks/useSession';
 import { getMyStats } from '../api/stats';
 import { usePageTitle } from '../hooks/usePageTitle';
+import { ClubButton } from '../features/auth/ClubButton';
 import { ArtistModeDemo, MultiplayerDemo } from '../features/home/ModeDemos';
 import type { StatsResponse } from '../types/api';
 
@@ -101,6 +102,7 @@ export function HomePage() {
         <p className="home-lede [@media(max-height:720px)]:hidden max-w-2xl rounded-xl bg-[#0c0c10]/60 px-4 py-1.5 text-[15px] font-medium leading-relaxed text-white backdrop-blur-sm sm:text-lg">
           Hear a growing snippet and name the song in as few listens as you can.
         </p>
+        <ClubButton />
       </motion.div>
 
       {/* The two dailies come first: they are what brings people back tomorrow. */}

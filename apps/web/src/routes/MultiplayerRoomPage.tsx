@@ -18,6 +18,7 @@ import {
   type AvatarId,
 } from '../features/multiplayer/avatars';
 import { getEventJoinInfo } from '../api/events';
+import { ClubButton } from '../features/auth/ClubButton';
 import type { EventJoinInfo } from '../types/api';
 
 export function MultiplayerRoomPage() {
@@ -180,6 +181,7 @@ export function MultiplayerRoomPage() {
             <p className="text-sm text-slate-300">This event has finished.</p>
           ) : (
             <>
+              {!user && <ClubButton label="Join with Futile Club" />}
               {!user && (
                 <input
                   autoFocus

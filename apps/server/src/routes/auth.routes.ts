@@ -43,7 +43,13 @@ const loginSchema = z.object({
   password: z.string().min(1).max(128),
 });
 
-function toPublicUser(user: { id: string; email: string; displayName: string; role?: string }) {
+function toPublicUser(user: {
+  id: string;
+  email: string;
+  displayName: string;
+  role?: string;
+  clubSub?: string | null;
+}) {
   // These only decide which links the client shows: every privileged route re-checks server side.
   const role = effectiveRole(user);
   return {
@@ -52,6 +58,7 @@ function toPublicUser(user: { id: string; email: string; displayName: string; ro
     displayName: user.displayName,
     role,
     isAdmin: role === 'admin',
+    club: Boolean(user.clubSub),
   };
 }
 
