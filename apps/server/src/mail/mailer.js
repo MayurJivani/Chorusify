@@ -16,14 +16,6 @@ function safeUrl(u) {
   return url.href;
 }
 
-/**
- * Pixel art as a table of coloured cells: Gmail drops SVG and images need hosting, cells need neither.
- * One string per row, one character per cell, `.` is see-through.
- */
-function pixels(rows, palette, px) {
-  const cell = (c) => `<td width="${px}" height="${px}"${palette[c] ? ` bgcolor="${palette[c]}"` : ''}></td>`;
-  return `<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:0;line-height:0">${rows.map((r) => `<tr>${[...r].map(cell).join('')}</tr>`).join('')}</table>`;
-}
 const mirror = (half) => half.map((r) => r + [...r].reverse().join(''));
 
 // Jinx, the server cat, as drawn on futile.studio (Futile-Studio/src/data/pixelArt.js).

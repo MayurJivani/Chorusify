@@ -294,6 +294,8 @@ interface MpRoom {
   createdAt: number;
   /** Settings snapshotted at creation — see the constants above for why. */
   rounds: number;
+  /** The length asked for, which `rounds` shrinks below for a thin catalogue. */
+  requestedRounds?: number;
   roundDurationMs: number;
   revealDurationMs: number;
   maxPlayers: number;
@@ -1490,9 +1492,9 @@ export async function startGame(playerId: string): Promise<void> {
     }
     // Play short rather than refusing. A thin catalogue (K/DA and similar) used to fail here
     // with a message that read like a bug rather than "this artist has six songs".
-    if (pool.length < room.rounds) {
-      room.rounds = pool.length;
-    }
+    // From the length asked for, so one short artist does not shorten every later game.
+    room.requestedRounds ??= room.rounds;
+    room.rounds = Math.min(room.requestedRounds, pool.length);
 
     const seed = `${room.code}:${Date.now()}:${randomUUID()}`;
     const shuffled = seededShuffle(pool, seed);

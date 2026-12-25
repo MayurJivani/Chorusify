@@ -531,6 +531,28 @@ describe('multiplayerService guess mode', () => {
     expect(lastOf(host, 'error')).toBeUndefined();
   });
 
+  it('does not keep a thin catalogue length for the next source', async () => {
+    catalogMocks.getArtistCatalog.mockResolvedValue(mockTracks(4));
+    const { code } = await createRoom(queenSource(), 'choice', 'speed', false, true, 10);
+    const host = register('host', 'hostaaaa');
+    await join('host', code);
+    handleClientMessage('host', { type: 'start_game' });
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 4; i += 1) {
+      guessWrong('host');
+      await vi.advanceTimersByTimeAsync(0);
+      handleClientMessage('host', { type: 'next_round' });
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(__getRoomPhase(code)).toBe('finished');
+
+    // The next game's pool has plenty, so it gets the full length the room asked for.
+    catalogMocks.getArtistCatalog.mockResolvedValue(mockTracks(MP_ROUNDS * 2));
+    handleClientMessage('host', { type: 'start_game' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lastOf(host, 'round_start')?.totalRounds).toBe(10);
+  });
+
   it('still refuses a catalogue with almost nothing in it', async () => {
     catalogMocks.getArtistCatalog.mockResolvedValue(mockTracks(2));
     const { code } = await createRoom(queenSource(), 'choice', 'speed');

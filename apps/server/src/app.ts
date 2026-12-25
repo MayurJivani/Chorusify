@@ -150,7 +150,8 @@ export function createApp(): Express {
     // them, and every link — a Queen challenge, a survival streak — previewed identically.
     app.get('/{*path}', (req, res, next) => {
       const indexPath = path.join(publicDir, 'index.html');
-      if (!fs.existsSync(indexPath)) {
+      // A missing file or API route must 404, not answer 200 with the app's HTML.
+      if (path.extname(req.path) || req.path.startsWith('/api/') || !fs.existsSync(indexPath)) {
         next();
         return;
       }
