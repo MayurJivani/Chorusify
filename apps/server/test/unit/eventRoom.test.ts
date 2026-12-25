@@ -496,6 +496,26 @@ describe('event rooms', () => {
     expect(back.last('room_state').room.playerCount).toBe(1);
   });
 
+  it('keeps counting wrong passwords across reconnects of the same identity', async () => {
+    event.passwordHash = 'x';
+    await hostUp();
+    const a = conn('a', null, 'ga');
+    for (let i = 0; i < 5; i += 1) await join('a', { password: 'nope' });
+    expect(a.closed).toBe(1008);
+    unregisterConnection('a');
+
+    // A new socket for the same guest is refused even with the right password.
+    const again = conn('a2', null, 'ga');
+    await join('a2', { password: 'open sesame' });
+    expect(again.closed).toBe(1008);
+    expect(again.of('room_state')).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(15 * 60 * 1000);
+    const later = conn('a3', null, 'ga');
+    await join('a3', { password: 'open sesame' });
+    expect(later.last('room_state').room.playerCount).toBe(1);
+  });
+
   it('shares a rank between players level on points and time', async () => {
     await hostUp();
     const a = conn('a', null, 'ga');

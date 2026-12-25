@@ -61,6 +61,16 @@ export const searchRateLimiter = rateLimit({
   message: { error: 'Too many search requests. Please slow down.' },
 });
 
+// Rooms live in memory and need no account, so creating them is capped per address.
+export const roomCreateRateLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: isTest ? 100_000 : 30,
+  standardHeaders: true,
+  keyGenerator: clientIp,
+  legacyHeaders: false,
+  message: { error: 'Too many rooms created. Please try again later.' },
+});
+
 // Friend requests can name an account by email, and "no user with that email" answers whether
 // that address is registered. Sign-up is free, so without a cap that is an enumeration oracle.
 export const friendRequestRateLimiter = rateLimit({

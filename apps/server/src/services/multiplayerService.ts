@@ -36,6 +36,9 @@ export const MP_REVEAL_DURATION_MS = 10_000;
 /** Fallback only; the live limit is the `multiplayerMaxPlayers` setting, which goes far higher. */
 export const MP_MAX_PLAYERS = 8;
 export const MP_EMPTY_ROOM_TTL_MS = 10 * 60 * 1000;
+/** Room creation needs no account, so this bounds the memory a script creating rooms can take. */
+export const MP_MAX_ROOMS = 5000;
+export class RoomLimitError extends Error {}
 /** The size load-tested end to end. See docs/LOAD-TEST.md before raising it. */
 export const EVENT_MAX_PLAYERS = 1000;
 /**
@@ -401,6 +404,7 @@ export async function createRoom(
   rounds?: number,
   showCovers = false,
 ): Promise<{ code: string }> {
+  if (rooms.size >= MP_MAX_ROOMS) throw new RoomLimitError('Too many rooms open');
   let code = '';
   do {
     code = generateRoomCode();
@@ -586,7 +590,6 @@ export function registerConnection(input: {
 
 export function unregisterConnection(playerId: string): void {
   dropFromRoom(playerId);
-  passwordAttempts.delete(playerId);
   avatarChoice.delete(playerId);
   // A queued player whose socket died must come out of the line, or the next person to pick
   // that artist gets matched into a room nobody is going to join.
@@ -792,7 +795,12 @@ function parseDuelRequest(payload: Record<string, unknown>): duelQueue.DuelQueue
   return null;
 }
 
-const passwordAttempts = new Map<string, number>();
+/**
+ * Wrong event passwords per identity, not per socket: a socket is closed after the limit, and a
+ * count that died with it let a script reconnect and keep guessing forever.
+ */
+const passwordAttempts = new Map<string, { count: number; since: number }>();
+const PASSWORD_LOCKOUT_MS = 15 * 60 * 1000;
 
 async function joinRoom(
   playerId: string,
@@ -903,9 +911,20 @@ async function joinEvent(
   const seat = room.seats.get(seatKey);
   const isOwner = identity.userId === event.ownerUserId;
   if (!seat) {
+    const now = Date.now();
+    const attemptKey = `${room.code}:${seatKey}`;
+    const tries = passwordAttempts.get(attemptKey);
+    const locked =
+      tries && now - tries.since < PASSWORD_LOCKOUT_MS && tries.count >= MAX_PASSWORD_ATTEMPTS;
+    if (event.passwordHash && !isOwner && locked) {
+      sendError(playerId, 'Too many wrong passwords. Try again later.');
+      sockets.get(playerId)?.close(1008, 'Too many attempts');
+      return;
+    }
     if (event.passwordHash && !isOwner && !eventHooks?.checkPassword(event, password)) {
-      const attempts = (passwordAttempts.get(playerId) ?? 0) + 1;
-      passwordAttempts.set(playerId, attempts);
+      const fresh = !tries || now - tries.since >= PASSWORD_LOCKOUT_MS;
+      const attempts = fresh ? 1 : tries.count + 1;
+      passwordAttempts.set(attemptKey, { count: attempts, since: fresh ? now : tries.since });
       sendTo(playerId, {
         type: 'error',
         code: password ? 'wrong_password' : 'password_required',
@@ -2317,6 +2336,9 @@ function ensureGc(): void {
 
 export function sweepEmptyRooms(): void {
   const now = Date.now();
+  for (const [key, tries] of passwordAttempts) {
+    if (now - tries.since >= PASSWORD_LOCKOUT_MS) passwordAttempts.delete(key);
+  }
   for (const room of rooms.values()) {
     if (room.event) {
       sweepEventRoom(room, now);

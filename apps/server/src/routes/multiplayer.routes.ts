@@ -1,10 +1,16 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { createRoom, isClassicEnabled, MP_MAX_ROUNDS } from '../services/multiplayerService';
+import {
+  createRoom,
+  isClassicEnabled,
+  MP_MAX_ROUNDS,
+  RoomLimitError,
+} from '../services/multiplayerService';
 import { resolveArtistSource, resolveCategorySource } from '../services/challengeSource';
 import { validate } from '../middleware/validate';
 import { asyncHandler } from '../middleware/asyncHandler';
 import { HttpError } from '../middleware/errorHandler';
+import { roomCreateRateLimiter } from '../middleware/rateLimiters';
 
 export const multiplayerRouter = Router();
 
@@ -40,6 +46,7 @@ const createRoomSchema = z
  */
 multiplayerRouter.post(
   '/rooms',
+  roomCreateRateLimiter,
   validate(createRoomSchema),
   asyncHandler(async (req, res) => {
     const {
@@ -76,7 +83,11 @@ multiplayerRouter.post(
       hostPlayable,
       rounds,
       showCovers,
-    );
+    ).catch((err: unknown) => {
+      if (err instanceof RoomLimitError)
+        throw new HttpError(503, 'Too many rooms open, try again soon');
+      throw err;
+    });
     res.status(201).json({
       code,
       sourceType: source.sourceType,

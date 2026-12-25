@@ -17,6 +17,8 @@ import {
   MP_ROUNDS,
   MP_MAX_PLAYERS,
   MP_MAX_ROUNDS,
+  MP_MAX_ROOMS,
+  RoomLimitError,
   type MpScoreEntry,
   type MpSocket,
 } from '../../src/services/multiplayerService';
@@ -186,6 +188,11 @@ afterEach(() => {
 });
 
 describe('multiplayerService lobby', () => {
+  it('refuses new rooms once the in-memory cap is reached', async () => {
+    for (let i = 0; i < MP_MAX_ROOMS; i += 1) await createRoom(queenSource());
+    await expect(createRoom(queenSource())).rejects.toBeInstanceOf(RoomLimitError);
+  });
+
   it('creates a room with a short, unambiguous code', async () => {
     const { code } = await createRoom(queenSource());
     expect(code).toMatch(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/);

@@ -1,4 +1,4 @@
-node_modules
+**/node_modules
 .git
 .gitattributes
 .gitignore
@@ -12,12 +12,14 @@ node_modules
 *.db-wal
 data/
 coverage/
-dist/
+**/dist/
 dist-ssr/
 logs/
 *.log
 .DS_Store
 *.local
-.env
-.env.*
-!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+**/*.tmp.ts
+apps/server/public/
