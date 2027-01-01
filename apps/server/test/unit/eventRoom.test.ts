@@ -260,8 +260,8 @@ describe('event rooms', () => {
     expect(end[0].score).toBeGreaterThan(0);
   });
 
-  it('gives a seat back to its token from another browser, or to its name once disconnected', async () => {
-    await hostUp();
+  it('gives a seat back to its token from another browser, or to its name once the host allows', async () => {
+    const host = await hostUp();
     const a = conn('a', null, 'ga');
     conn('b', null, 'gb');
     await join('a', { nickname: 'Alex' });
@@ -274,14 +274,22 @@ describe('event rooms', () => {
     expect(other.last('room_state').room.playerCount).toBe(2);
     expect(other.last('round_start')).toBeTruthy();
 
-    // A live seat's name is not enough; a dead one's is.
+    // A live seat's name is not enough; a dead one's asks the host.
     const thief = conn('t', null, 'thief');
     await join('t', { nickname: 'Alex' });
     expect(thief.last('room_state').room.playerCount).toBe(3);
     unregisterConnection('b');
     const phone = conn('b2', null, 'new-phone');
     await join('b2', { nickname: 'Sam' });
+    // The name alone only asks the host, and shows nothing of the game meanwhile.
+    expect(phone.last('rejoin_pending')).toBeTruthy();
+    expect(phone.of('room_state')).toHaveLength(0);
+    expect(phone.of('round_start')).toHaveLength(0);
+    expect(host.last('rejoin_requests').requests).toEqual([{ id: 'b2', name: 'Sam' }]);
+    await msg('host', { type: 'rejoin_answer', requestId: 'b2', allow: true });
     expect(phone.last('room_state').room.playerCount).toBe(3);
+    expect(phone.last('round_start')).toBeTruthy();
+    expect(phone.last('seat').token).toBeTruthy();
   });
 
   it('replaces a second tab rather than seating the same person twice', async () => {

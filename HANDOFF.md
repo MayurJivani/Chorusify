@@ -9,9 +9,17 @@
 - A dropped socket no longer frees a friends' room seat: it is marked disconnected for the whole
   game, and rounds stop waiting for it. In the lobby and on the results screen a seat nobody takes
   back within 2 minutes is given up (same grace as events), which also hands on the host.
-- A seat is taken back by its token or the same account (Club logins included) at any time, and
-  by the same name only while it is disconnected. Events use the same path; a name reclaim there
-  comes after the password check.
+- A seat is taken back silently by its token or the same account at any time. The account is the
+  one on the socket's server-side session (a Club sign-in is bound there by `club.finish()`), never
+  anything the client sends, so no cookie can claim it.
+- The same name on a new device is never enough on its own (branch `rejoin-approve`): while the
+  seat is disconnected it becomes a request, and the current host gets "<name> wants their seat
+  back" with Allow / Deny (`RejoinPrompt`, on the room page and the event console). Allow runs the
+  normal takeSeat, so the requester gets a fresh token (the old one dies) and the full catch-up.
+  Deny, 2 minutes without an answer, the seat reconnecting, leaving or being kicked all tell the
+  requester no. One request per seat; the requester sees nothing of the room until allowed. A
+  dropped host seat with nobody connected in the host role cannot be claimed by name. Events use
+  the same path, after the password check.
 - `leave_room` still frees the seat. A duel is forfeited only by that explicit leave now; a
   closed tab plays on to the end and is settled by score.
 

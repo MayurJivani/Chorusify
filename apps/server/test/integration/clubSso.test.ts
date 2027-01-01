@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 import { createApp } from '../../src/app';
 import { db } from '../../src/db/client';
 import { users, sessions } from '../../src/db/schema';
+import { SESSION_COOKIE_NAME, getSessionFromToken } from '../../src/auth/session';
 
 // A local Ed25519 key stands in for Club's, so no request leaves the machine.
 const keys = vi.hoisted(() => {
@@ -132,6 +133,24 @@ describe('Futile Club sign-in', () => {
     expect(user).toBeFalsy();
     const [row] = await db.select().from(users).where(eq(users.id, id));
     expect(row?.clubSub).toBeNull();
+  });
+
+  it('keeps the Club account in the server session only: a forged or unsigned cookie gets nothing', async () => {
+    const sub = randomUUID();
+    const { user } = await signIn(request.agent(app), { sub, email: 'seat@example.test' });
+    expect(user).toBeTruthy();
+    // Room seats are reclaimed by the account on the socket's session (ws.ts), so this is the gate.
+    for (const forged of [
+      Buffer.from(JSON.stringify({ sub, name: 'Existing' })).toString('base64'),
+      JSON.stringify({ sub, userId: user!.id }),
+      user!.id,
+    ]) {
+      expect(await getSessionFromToken(forged)).toBeNull();
+      const me = await request(app)
+        .get('/api/auth/me')
+        .set('Cookie', `${SESSION_COOKIE_NAME}=${encodeURIComponent(forged)}`);
+      expect(me.body.user ?? null).toBeNull();
+    }
   });
 
   it('creates a new user named after the Club account', async () => {

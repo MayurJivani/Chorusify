@@ -134,6 +134,10 @@ interface UseMultiplayerGameResult {
   lastGuess: MultiplayerGuessResult | null;
   standing: MultiplayerStanding | null;
   error: string | null;
+  /** "<name> wants their seat back" requests, sent to whoever holds the host role. */
+  rejoinRequests: { id: string; name: string }[];
+  /** This device asked for a dropped seat by name and waits for the host. */
+  rejoinPending: boolean;
   startGame: () => void;
   reveal: () => void;
   submitGuess: (trackId: string) => void;
@@ -206,6 +210,8 @@ export function useMultiplayerGame(
   const [lastGuess, setLastGuess] = useState<MultiplayerGuessResult | null>(null);
   const [standing, setStanding] = useState<MultiplayerStanding | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [rejoinRequests, setRejoinRequests] = useState<{ id: string; name: string }[]>([]);
+  const [rejoinPending, setRejoinPending] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const codeRef = useRef(code);
@@ -225,6 +231,7 @@ export function useMultiplayerGame(
         case 'room_state': {
           const snapshot = raw.room as MultiplayerRoomSnapshot;
           setRoom(snapshot);
+          setRejoinPending(false);
           setErrorCode(null);
           setPaused(snapshot.paused ?? false);
           // Membership changes (and reconnects) arrive mid-game, and must not wipe the running round.
@@ -357,6 +364,12 @@ export function useMultiplayerGame(
         case 'host_players':
           setHostPlayers(raw.players as HostPlayer[]);
           break;
+        case 'rejoin_requests':
+          setRejoinRequests(raw.requests as { id: string; name: string }[]);
+          break;
+        case 'rejoin_pending':
+          setRejoinPending(true);
+          break;
         case 'stop_audio':
           setAudioStopped(true);
           break;
@@ -406,6 +419,7 @@ export function useMultiplayerGame(
           setRoundEnd(null);
           break;
         case 'error':
+          setRejoinPending(false);
           setError(raw.message as string);
           setErrorCode((raw.code as string | undefined) ?? null);
           break;
@@ -550,6 +564,8 @@ export function useMultiplayerGame(
     lastGuess,
     standing,
     error,
+    rejoinRequests,
+    rejoinPending,
     startGame,
     reveal,
     submitGuess,

@@ -9,6 +9,7 @@ import { Disc } from '../features/game/Disc';
 import { Avatar, LiveScoreboard } from '../features/multiplayer/MultiplayerScoreboard';
 import { useScores } from '../features/multiplayer/scoresStore';
 import { useCountdownTo } from '../features/multiplayer/useCountdownTo';
+import { RejoinPrompt } from '../features/multiplayer/RejoinPrompt';
 import { useMultiplayerGame, type HostRound } from '../features/multiplayer/useMultiplayerGame';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { ensureMediaUnlocked } from '../features/game/SnippetPlayer';
@@ -51,6 +52,7 @@ function Console({ event }: { event: HostedEvent }) {
     gameOver,
     connectionStatus,
     hostCommand,
+    rejoinRequests,
   } = game;
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [audioFailed, setAudioFailed] = useState<number | null>(null);
@@ -75,6 +77,10 @@ function Console({ event }: { event: HostedEvent }) {
 
   return (
     <div className="mx-auto grid w-full max-w-6xl gap-5 px-4 py-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <RejoinPrompt
+        requests={rejoinRequests}
+        onAnswer={(requestId, allow) => hostCommand('rejoin_answer', { requestId, allow })}
+      />
       <div className="flex min-w-0 flex-col gap-5">
         <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <h1 className="text-2xl font-extrabold text-white">{event.name}</h1>

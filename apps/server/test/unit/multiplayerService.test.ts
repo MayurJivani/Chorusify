@@ -585,25 +585,125 @@ describe('getting a seat back', () => {
     expect(lastOf(stranger, 'error')?.message).toContain('already in progress');
   });
 
-  it('gives a seat back by name only while that seat is disconnected', async () => {
-    const { code, guest } = await gameInReveal();
+  /** Sam's phone dies mid-game and someone types "Sam" on a new device. */
+  async function samClaimedByName() {
+    const game = await gameInReveal();
+    const samToken = tokenOf(game.guest);
+    const samScore = (lastOf(game.guest, 'round_end')!.scores as MpScoreEntry[]).find(
+      (s) => s.playerId === 'guest',
+    )!;
+    unregisterConnection('guest');
+    const phone = register('phone', 'newphone1');
+    await join('phone', game.code, 'Sam');
+    return { ...game, phone, samToken, samScore };
+  }
+  const answer = (from: string, allow: boolean) =>
+    handleClientMessage(from, { type: 'rejoin_answer', requestId: 'phone', allow });
+  const requestsOf = (socket: FakeSocket) =>
+    lastOf(socket, 'rejoin_requests')?.requests as Array<{ id: string; name: string }>;
+  const PRIVATE = ['room_state', 'round_start', 'round_end', 'scores', 'seat', 'game_over'];
 
-    // Sam is still connected: the name alone must not take the seat.
+  it('never takes a connected seat by name', async () => {
+    const { code, guest } = await gameInReveal();
     const thief = register('thief', 'thiefxxxx');
     await join('thief', code, 'sam');
     expect(lastOf(thief, 'error')?.message).toContain('already in progress');
     expect(guest.closed).toBe(false);
-
-    // Sam's phone dies; Sam comes back on another device under the same name.
-    unregisterConnection('guest');
-    const phone = register('phone', 'newphone1');
-    await join('phone', code, 'Sam');
-    const state = lastOf(phone, 'room_state')!.room as Snapshot;
-    expect(state.players.map((p) => p.playerId).sort()).toEqual(['host', 'phone']);
-    expect(tokenOf(phone)).toBeTruthy();
   });
 
-  it('lets the same account (Club included) take its seat back', async () => {
+  it('turns a name claim on a new device into a request to the host, showing nothing private', async () => {
+    const { code, host, phone } = await samClaimedByName();
+    expect(lastOf(phone, 'rejoin_pending')).toBeDefined();
+    expect(phone.sent.filter((m) => PRIVATE.includes(m.type))).toEqual([]);
+    expect(requestsOf(host)).toEqual([{ id: 'phone', name: 'Sam' }]);
+    expect(__getRoom(code)?.players.find((p) => p.displayName === 'Sam')?.connected).toBe(false);
+    // Only the host answers.
+    await answer('phone', true);
+    expect(lastOf(phone, 'seat')).toBeUndefined();
+  });
+
+  it('hands the seat over on Allow, with the same score, and kills the old token', async () => {
+    const { code, host, phone, samToken, samScore } = await samClaimedByName();
+    await answer('host', true);
+
+    const state = lastOf(phone, 'room_state')!.room as Snapshot;
+    expect(state.players.map((p) => p.playerId).sort()).toEqual(['host', 'phone']);
+    expect(lastOf(phone, 'round_start')).toBeDefined();
+    const scores = lastOf(phone, 'round_end')!.scores as MpScoreEntry[];
+    expect(scores.find((s) => s.playerId === 'phone')?.score).toBe(samScore.score);
+    expect(tokenOf(phone)).toBeTruthy();
+    expect(tokenOf(phone)).not.toBe(samToken);
+    expect(requestsOf(host)).toEqual([]);
+
+    // The old device's token no longer opens the seat.
+    const old = register('old', 'guestbbbb2');
+    await handleClientMessage('old', { type: 'join_room', code, seatToken: samToken });
+    expect(lastOf(old, 'seat')).toBeUndefined();
+    expect(lastOf(old, 'error')?.message).toContain('already in progress');
+  });
+
+  it('tells the requester no on Deny, and after two minutes with no answer', async () => {
+    const { code, host, phone } = await samClaimedByName();
+    await answer('host', false);
+    expect(lastOf(phone, 'error')?.code).toBe('rejoin_denied');
+    expect(lastOf(phone, 'seat')).toBeUndefined();
+    expect(requestsOf(host)).toEqual([]);
+
+    const tablet = register('tablet', 'tablet111');
+    await join('tablet', code, 'Sam');
+    expect(lastOf(tablet, 'rejoin_pending')).toBeDefined();
+    await vi.advanceTimersByTimeAsync(2 * 60 * 1000 + 1);
+    expect(lastOf(tablet, 'error')?.code).toBe('rejoin_denied');
+    expect(lastOf(tablet, 'seat')).toBeUndefined();
+    await handleClientMessage('host', { type: 'rejoin_answer', requestId: 'tablet', allow: true });
+    expect(lastOf(tablet, 'seat')).toBeUndefined();
+  });
+
+  it('cancels the request when the seat reconnects meanwhile', async () => {
+    const { code, phone, samToken } = await samClaimedByName();
+    const back = register('guest2', 'guestbbbb');
+    await handleClientMessage('guest2', { type: 'join_room', code, seatToken: samToken });
+    expect(lastOf(back, 'seat')).toBeDefined();
+    expect(lastOf(phone, 'error')?.code).toBe('rejoin_denied');
+    await answer('host', true);
+    expect(lastOf(phone, 'seat')).toBeUndefined();
+  });
+
+  it('keeps one request per seat', async () => {
+    const { code, host } = await samClaimedByName();
+    const second = register('second', 'second111');
+    await join('second', code, 'Sam');
+    expect(lastOf(second, 'error')?.message).toContain('already asked');
+    expect(requestsOf(host)).toHaveLength(1);
+  });
+
+  it('refuses a name claim on the host seat when nobody else can approve', async () => {
+    const { code } = await gameInReveal();
+    unregisterConnection('host');
+    const phone = register('phone', 'newphone1');
+    await join('phone', code, 'Alex');
+    expect(lastOf(phone, 'error')?.message).toContain('nobody can let you in');
+    expect(lastOf(phone, 'rejoin_pending')).toBeUndefined();
+  });
+
+  it('ignores account fields sent by the client: only the session says who you are', async () => {
+    const { code } = await gameInReveal();
+    unregisterConnection('guest');
+    // What a forged or unsigned "Club cookie" would amount to: claims the server never verified.
+    const forger = register('forger', 'forger111');
+    await handleClientMessage('forger', {
+      type: 'join_room',
+      code,
+      nickname: 'Sam',
+      userId: 'user-1',
+      sub: 'club-sub-1',
+      club: Buffer.from(JSON.stringify({ sub: 'club-sub-1', name: 'Sam' })).toString('base64'),
+    });
+    expect(lastOf(forger, 'seat')).toBeUndefined();
+    expect(lastOf(forger, 'rejoin_pending')).toBeDefined();
+  });
+
+  it('lets the same account (Club sign-in, verified into the server session) take its seat back silently', async () => {
     const { code } = await createRoom(queenSource());
     registerConnection({
       playerId: 'u1',

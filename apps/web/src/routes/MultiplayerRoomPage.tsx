@@ -6,6 +6,7 @@ import { savedSeatToken, useMultiplayerGame } from '../features/multiplayer/useM
 import { MultiplayerLobby } from '../features/multiplayer/MultiplayerLobby';
 import { MultiplayerGame } from '../features/multiplayer/MultiplayerGame';
 import { MultiplayerResults } from '../features/multiplayer/MultiplayerResults';
+import { RejoinPrompt } from '../features/multiplayer/RejoinPrompt';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { useSession } from '../hooks/useSession';
 import { ensureMediaUnlocked } from '../features/game/SnippetPlayer';
@@ -89,6 +90,8 @@ export function MultiplayerRoomPage() {
     lastGuess,
     standing,
     error,
+    rejoinRequests,
+    rejoinPending,
     startGame,
     reveal,
     submitGuess,
@@ -100,6 +103,12 @@ export function MultiplayerRoomPage() {
     password: submittedPassword,
     avatar,
   });
+  const rejoinPrompt = room && selfId === room.hostId && (
+    <RejoinPrompt
+      requests={rejoinRequests}
+      onAnswer={(requestId, allow) => hostCommand('rejoin_answer', { requestId, allow })}
+    />
+  );
 
   // Back to the form with the reason. An account's own name is changed on the profile page instead.
   // A ?name= link joins once on its own; if that fails it falls back to the form.
@@ -288,40 +297,46 @@ export function MultiplayerRoomPage() {
 
   if (gameOver && room) {
     return (
-      <MultiplayerResults
-        gameOver={gameOver}
-        selfId={selfId}
-        label={room.label}
-        canPlayAgain={selfId === room.hostId && !room.event}
-        isEvent={!!room.event}
-        onPlayAgain={startGame}
-        onChangeSource={changeSource}
-        onLeave={handleLeave}
-      />
+      <>
+        {rejoinPrompt}
+        <MultiplayerResults
+          gameOver={gameOver}
+          selfId={selfId}
+          label={room.label}
+          canPlayAgain={selfId === room.hostId && !room.event}
+          isEvent={!!room.event}
+          onPlayAgain={startGame}
+          onChangeSource={changeSource}
+          onLeave={handleLeave}
+        />
+      </>
     );
   }
 
   // The server keeps the seat through a dropped socket: stay on the game, marked reconnecting.
   if (round && room) {
     return (
-      <MultiplayerGame
-        room={room}
-        selfId={selfId}
-        round={round}
-        stageIndex={stageIndex}
-        roundEnd={roundEnd}
-        scoresStore={scoresStore}
-        paused={paused}
-        audioStopped={audioStopped}
-        reconnecting={connectionStatus !== 'open'}
-        lastGuess={lastGuess}
-        standing={standing}
-        searchFn={searchRoomTracks}
-        onSubmitGuess={submitGuess}
-        onReveal={reveal}
-        onNextRound={nextRound}
-        onLeave={handleLeave}
-      />
+      <>
+        {rejoinPrompt}
+        <MultiplayerGame
+          room={room}
+          selfId={selfId}
+          round={round}
+          stageIndex={stageIndex}
+          roundEnd={roundEnd}
+          scoresStore={scoresStore}
+          paused={paused}
+          audioStopped={audioStopped}
+          reconnecting={connectionStatus !== 'open'}
+          lastGuess={lastGuess}
+          standing={standing}
+          searchFn={searchRoomTracks}
+          onSubmitGuess={submitGuess}
+          onReveal={reveal}
+          onNextRound={nextRound}
+          onLeave={handleLeave}
+        />
+      </>
     );
   }
 
@@ -346,7 +361,21 @@ export function MultiplayerRoomPage() {
 
   if (room && connectionStatus !== 'closed') {
     return (
-      <MultiplayerLobby room={room} selfId={selfId} onStart={startGame} onLeave={handleLeave} />
+      <>
+        {rejoinPrompt}
+        <MultiplayerLobby room={room} selfId={selfId} onStart={startGame} onLeave={handleLeave} />
+      </>
+    );
+  }
+
+  if (rejoinPending) {
+    return (
+      <Centered>
+        <div className="flex flex-col items-center gap-3 text-center text-slate-400">
+          <span className="h-6 w-6 animate-spin rounded-full border-2 border-white/20 border-t-chorusify-accent2" />
+          <p className="text-sm">That seat is offline. Waiting for the host to let you back in…</p>
+        </div>
+      </Centered>
     );
   }
 

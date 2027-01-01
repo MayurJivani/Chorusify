@@ -76,6 +76,8 @@ const EVENT_ROUND_LEAD_MS = 2500;
 const LOBBY_SEAT_GRACE_MS = 2 * 60 * 1000;
 const EVENT_IDLE_ROOM_TTL_MS = 30 * 60 * 1000;
 const MAX_PASSWORD_ATTEMPTS = 5;
+/** How long the host has to answer "<name> wants their seat back". */
+const REJOIN_REQUEST_MS = 2 * 60 * 1000;
 
 /**
  * Multiplayer choice rounds offer four answers, not the three a single-player run uses.
@@ -593,6 +595,7 @@ export function registerConnection(input: {
 }
 
 export function unregisterConnection(playerId: string): void {
+  endRejoin(playerId);
   dropFromRoom(playerId);
   avatarChoice.delete(playerId);
   // A queued player whose socket died must come out of the line, or the next person to pick
@@ -658,7 +661,13 @@ export async function handleClientMessage(playerId: string, message: unknown): P
       break;
     }
     case 'leave_room':
+      endRejoin(playerId);
       leaveRoom(playerId);
+      break;
+    case 'rejoin_answer':
+      if (typeof payload.requestId === 'string') {
+        answerRejoin(playerId, payload.requestId, payload.allow === true);
+      }
       break;
     case 'start_game':
       void startGame(playerId);
@@ -815,6 +824,7 @@ async function joinRoom(
   password = '',
   seatToken?: string,
 ): Promise<void> {
+  endRejoin(playerId);
   const current = playerRooms.get(playerId);
   if (current === code && rooms.get(code)?.players.has(playerId)) return;
   if (current && current !== code) leaveRoom(playerId);
@@ -841,9 +851,11 @@ async function joinRoom(
     }
   }
 
-  // A reload, a new network or a new device gets its seat back at any point in the game.
-  const seat = seatToReclaim(room, identity, seatToken, nickname);
+  // A reload or a new network gets its seat back at any point in the game; a new device asks the host.
+  const seat = seatToReclaim(room, identity, seatToken);
   if (seat) return takeSeat(room, seat, playerId);
+  const named = seatByName(room, nickname);
+  if (named) return requestRejoin(room, named, playerId);
 
   if (room.phase !== 'lobby') return sendError(playerId, 'That game is already in progress.');
   if (room.players.size >= room.maxPlayers) return sendError(playerId, 'Room is full.');
@@ -906,20 +918,21 @@ function sendSeatToken(player: MpPlayer): void {
 }
 
 /**
- * The seat this join may take back: by its token or the same account (Club included) at any time,
- * or by the same name only while that seat has no connection, so a live seat is never taken.
+ * The seat this join may take back silently: by its token, or by the same account at any time.
+ * The account comes from the server-side session (Club sign-ins are bound there by club.finish()),
+ * never from anything the client sends.
  */
-function seatToReclaim(
-  room: MpRoom,
-  identity: Identity,
-  token?: string,
-  name?: string,
-): MpPlayer | undefined {
+function seatToReclaim(room: MpRoom, identity: Identity, token?: string): MpPlayer | undefined {
   const hash = token ? hashToken(token) : null;
   for (const p of room.players.values()) {
     if (hash && p.seatTokenHash && timingSafeEqual(hash, p.seatTokenHash)) return p;
     if (identity.userId && p.identity.userId === identity.userId) return p;
   }
+  return undefined;
+}
+
+/** A disconnected seat under this name. Anyone can type a name, so this only ever asks the host. */
+function seatByName(room: MpRoom, name?: string): MpPlayer | undefined {
   const wanted = name?.trim().toLowerCase();
   if (!wanted) return undefined;
   for (const p of room.players.values()) {
@@ -928,8 +941,74 @@ function seatToReclaim(
   return undefined;
 }
 
+/** Name claims from a new device waiting on the host, keyed by the asking socket. */
+const rejoinRequests = new Map<
+  string,
+  { room: MpRoom; seat: MpPlayer; timer: ReturnType<typeof setTimeout> }
+>();
+
+/** Asks the current host to hand a dropped seat to this socket. Nothing private is sent meanwhile. */
+function requestRejoin(room: MpRoom, seat: MpPlayer, playerId: string): void {
+  const host = room.hostId;
+  const hostSeat = room.players.get(host);
+  if (!host || host === seat.playerId || !sockets.has(host) || hostSeat?.disconnectedAt) {
+    return sendError(
+      playerId,
+      'That player is offline and nobody can let you in. Rejoin from the device you used before.',
+    );
+  }
+  if ([...rejoinRequests.values()].some((r) => r.seat === seat)) {
+    return sendError(playerId, 'Someone already asked for that seat. Try again in a moment.');
+  }
+  const timer = setTimeout(
+    () => endRejoin(playerId, 'The host did not answer in time.'),
+    REJOIN_REQUEST_MS,
+  );
+  timer.unref?.();
+  rejoinRequests.set(playerId, { room, seat, timer });
+  sendTo(playerId, { type: 'rejoin_pending' });
+  sendRejoinRequests(room);
+}
+
+/** Drops this socket's request, telling it no when there is a reason. */
+function endRejoin(requesterId: string, reason?: string): void {
+  const request = rejoinRequests.get(requesterId);
+  if (!request) return;
+  clearTimeout(request.timer);
+  rejoinRequests.delete(requesterId);
+  if (reason) sendTo(requesterId, { type: 'error', code: 'rejoin_denied', message: reason });
+  sendRejoinRequests(request.room);
+}
+
+function endRejoinsFor(room: MpRoom, seat: MpPlayer | null, reason: string): void {
+  for (const [id, r] of rejoinRequests) {
+    if (r.room === room && (!seat || r.seat === seat)) endRejoin(id, reason);
+  }
+}
+
+/** The whole list, to whoever holds the host role now; the client shows it only while it does. */
+function sendRejoinRequests(room: MpRoom): void {
+  if (!room.hostId) return;
+  const requests = [...rejoinRequests]
+    .filter(([, r]) => r.room === room)
+    .map(([id, r]) => ({ id, name: r.seat.displayName }));
+  sendTo(room.hostId, { type: 'rejoin_requests', requests });
+}
+
+function answerRejoin(hostId: string, requesterId: string, allow: boolean): void {
+  const request = rejoinRequests.get(requesterId);
+  if (!request || request.room.hostId !== hostId) return;
+  if (!allow) return endRejoin(requesterId, 'The host did not let you take that seat.');
+  endRejoin(requesterId);
+  const { room, seat } = request;
+  if (room.players.get(seat.playerId) !== seat || seat.disconnectedAt === null) return;
+  if (!sockets.has(requesterId) || playerRooms.has(requesterId)) return;
+  takeSeat(room, seat, requesterId);
+}
+
 /** Puts this socket in the seat: a new one, the same one again, or one taken back from a dead or older socket. */
 function takeSeat(room: MpRoom, seat: MpPlayer, playerId: string): void {
+  endRejoinsFor(room, seat, 'That player is back online.');
   if (seat.playerId !== playerId) {
     // The same person on a new socket. The old one is told why, and must not reconnect over this.
     count('reconnects');
@@ -1004,9 +1083,9 @@ async function joinEvent(
     const displayName = await resolveDisplayName(playerId, identity, nickname);
     if (!displayName || !sockets.has(playerId)) return;
     if (room.seats.has(seatKey)) return joinEvent(room, playerId, identity, nickname, password);
-    // Past the password: a new device may take back a disconnected seat under the same name.
-    const byName = seatToReclaim(room, identity, undefined, displayName);
-    if (byName) return takeSeat(room, byName, playerId);
+    // Past the password: a new device may ask the host for a disconnected seat under the same name.
+    const byName = seatByName(room, displayName);
+    if (byName) return requestRejoin(room, byName, playerId);
     if (room.seats.size >= room.maxPlayers) return sendError(playerId, 'This event is full.');
 
     const player: MpPlayer = {
@@ -1321,6 +1400,7 @@ function endEvent(room: MpRoom): void {
 function kickPlayer(room: MpRoom, targetId: string): void {
   const target = room.players.get(targetId);
   if (!target) return;
+  endRejoinsFor(room, target, 'The host removed that player.');
   room.kicked.add(target.seatKey);
   room.seats.delete(target.seatKey);
   room.players.delete(targetId);
@@ -1374,6 +1454,7 @@ export function leaveRoom(playerId: string): void {
   if (room.viewers.delete(playerId)) return;
 
   const leaver = room.players.get(playerId);
+  if (leaver) endRejoinsFor(room, leaver, 'That player has left the game.');
   room.players.delete(playerId);
   if (leaver) room.seats.delete(leaver.seatKey);
   room.lastActiveAt = Date.now();
@@ -2283,6 +2364,8 @@ function buildRoomSnapshot(room: MpRoom): MpRoomSnapshot {
 }
 
 function broadcastRoomState(room: MpRoom): void {
+  // Host changes always end in a state broadcast, so a waiting request follows the host role.
+  if ([...rejoinRequests.values()].some((r) => r.room === room)) sendRejoinRequests(room);
   if (room.players.size <= COALESCE_ABOVE_PLAYERS) {
     const snapshot = buildRoomSnapshot(room);
     for (const p of room.players.values()) {
@@ -2378,6 +2461,7 @@ function clearRoomTimers(room: MpRoom): void {
 }
 
 function destroyRoom(room: MpRoom): void {
+  endRejoinsFor(room, null, 'That game has ended.');
   clearRoomTimers(room);
   if (room.scoresTimer) clearTimeout(room.scoresTimer);
   if (room.stateTimer) clearTimeout(room.stateTimer);
@@ -2429,6 +2513,7 @@ function sweepEventRoom(room: MpRoom, now: number): void {
   if (room.phase === 'lobby') {
     for (const p of room.players.values()) {
       if (p.disconnectedAt !== null && now - p.disconnectedAt > LOBBY_SEAT_GRACE_MS) {
+        endRejoinsFor(room, p, 'That player has left the game.');
         room.players.delete(p.playerId);
         room.seats.delete(p.seatKey);
         dropped = true;
@@ -2473,6 +2558,8 @@ export function __resetForTests(): void {
   for (const room of rooms.values()) {
     clearRoomTimers(room);
   }
+  for (const r of rejoinRequests.values()) clearTimeout(r.timer);
+  rejoinRequests.clear();
   rooms.clear();
   sockets.clear();
   identities.clear();
