@@ -260,6 +260,30 @@ describe('event rooms', () => {
     expect(end[0].score).toBeGreaterThan(0);
   });
 
+  it('gives a seat back to its token from another browser, or to its name once disconnected', async () => {
+    await hostUp();
+    const a = conn('a', null, 'ga');
+    conn('b', null, 'gb');
+    await join('a', { nickname: 'Alex' });
+    await join('b', { nickname: 'Sam' });
+    await start();
+
+    unregisterConnection('a');
+    const other = conn('a2', null, 'new-browser');
+    await join('a2', { seatToken: a.last('seat').token });
+    expect(other.last('room_state').room.playerCount).toBe(2);
+    expect(other.last('round_start')).toBeTruthy();
+
+    // A live seat's name is not enough; a dead one's is.
+    const thief = conn('t', null, 'thief');
+    await join('t', { nickname: 'Alex' });
+    expect(thief.last('room_state').room.playerCount).toBe(3);
+    unregisterConnection('b');
+    const phone = conn('b2', null, 'new-phone');
+    await join('b2', { nickname: 'Sam' });
+    expect(phone.last('room_state').room.playerCount).toBe(3);
+  });
+
   it('replaces a second tab rather than seating the same person twice', async () => {
     await hostUp();
     const first = conn('a', null, 'ga');

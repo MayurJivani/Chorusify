@@ -159,8 +159,10 @@ async function main() {
     started ? `✓ (${started.totalRounds} rounds)` : '✗',
   );
 
-  // Now the forfeit rule: A walks out mid-duel, B should win.
+  // Now the forfeit rule: A walks out mid-duel, B should win. A dropped socket keeps the seat,
+  // so walking out is the explicit leave.
   console.log('A leaves mid-duel…');
+  ca.ws.send(JSON.stringify({ type: 'leave_room' }));
   ca.ws.close();
   await wait(2500);
 

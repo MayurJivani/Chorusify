@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/client';
 import { users, type PlaylistTrack } from '../db/schema';
@@ -146,6 +146,8 @@ interface MpPlayer extends MpPlayerState {
   /** Stable across reconnects, unlike playerId: it is what holds an event seat. */
   seatKey: string;
   disconnectedAt: number | null;
+  /** SHA-256 of the secret the client keeps to take this seat back. See sendSeatToken. */
+  seatTokenHash?: Buffer;
   /** Answer time in the current round, so a skipped round can be taken back out. */
   roundAnswerMs: number;
   socket: MpSocket;
@@ -644,13 +646,15 @@ export async function handleClientMessage(playerId: string, message: unknown): P
       const nickname =
         typeof payload.nickname === 'string' ? payload.nickname.trim().slice(0, 24) : undefined;
       const password = typeof payload.password === 'string' ? payload.password.slice(0, 100) : '';
+      const seatToken =
+        typeof payload.seatToken === 'string' ? payload.seatToken.slice(0, 64) : undefined;
       if (
         typeof payload.avatar === 'string' &&
         (AVATARS as readonly string[]).includes(payload.avatar)
       ) {
         avatarChoice.set(playerId, payload.avatar);
       }
-      await joinRoom(playerId, code, nickname, password);
+      await joinRoom(playerId, code, nickname, password, seatToken);
       break;
     }
     case 'leave_room':
@@ -809,6 +813,7 @@ async function joinRoom(
   code: string,
   nickname?: string,
   password = '',
+  seatToken?: string,
 ): Promise<void> {
   const current = playerRooms.get(playerId);
   if (current === code && rooms.get(code)?.players.has(playerId)) return;
@@ -824,25 +829,24 @@ async function joinRoom(
 
   const identity = identities.get(playerId) ?? { userId: null, guestId: null };
 
-  if (room.event) return joinEvent(room, playerId, identity, nickname, password);
-
-  if (room.phase !== 'lobby') return sendError(playerId, 'That game is already in progress.');
-  if (room.players.size >= room.maxPlayers) return sendError(playerId, 'Room is full.');
+  if (room.event) return joinEvent(room, playerId, identity, nickname, password, seatToken);
 
   // A duel's two seats are reserved for the accounts the matchmaker paired. Without this the
   // room code is a plain string that anyone could join, and a rated result would depend on who
-  // happened to open the link.
+  // happened to open the link. The same account on a second tab takes its seat back below.
   if (room.duel) {
     const uid = identity.userId;
     if (!uid || (uid !== room.duel.challengerUserId && uid !== room.duel.opponentUserId)) {
       return sendError(playerId, 'This duel is between two other players.');
     }
-    for (const existing of room.players.values()) {
-      if (existing.identity.userId === uid) {
-        return sendError(playerId, 'You are already in this duel on another tab.');
-      }
-    }
   }
+
+  // A reload, a new network or a new device gets its seat back at any point in the game.
+  const seat = seatToReclaim(room, identity, seatToken, nickname);
+  if (seat) return takeSeat(room, seat, playerId);
+
+  if (room.phase !== 'lobby') return sendError(playerId, 'That game is already in progress.');
+  if (room.players.size >= room.maxPlayers) return sendError(playerId, 'Room is full.');
 
   const displayName = await resolveDisplayName(playerId, identity, nickname);
   // The lookup above yields, so re-check: the room may have filled, or the socket gone, meanwhile.
@@ -875,6 +879,7 @@ async function joinRoom(
   playerRooms.set(playerId, room.code);
   if (isHost) room.hostId = playerId;
 
+  sendSeatToken(player);
   broadcastRoomState(room);
 
   // A duel has no host to press start — it begins the moment both seats are filled. Deferred a
@@ -887,6 +892,65 @@ async function joinRoom(
 
 const seatKeyFor = (identity: Identity, playerId: string): string =>
   identity.userId ?? identity.guestId ?? playerId;
+
+const hashToken = (token: string): Buffer => createHash('sha256').update(token).digest();
+
+/**
+ * A fresh secret for this seat, sent to its holder only. The client keeps it in localStorage, so a
+ * reload, a closed browser or a new network can take the seat back. Rotated on every (re)join.
+ */
+function sendSeatToken(player: MpPlayer): void {
+  const token = randomBytes(18).toString('base64url');
+  player.seatTokenHash = hashToken(token);
+  sendTo(player.playerId, { type: 'seat', token });
+}
+
+/**
+ * The seat this join may take back: by its token or the same account (Club included) at any time,
+ * or by the same name only while that seat has no connection, so a live seat is never taken.
+ */
+function seatToReclaim(
+  room: MpRoom,
+  identity: Identity,
+  token?: string,
+  name?: string,
+): MpPlayer | undefined {
+  const hash = token ? hashToken(token) : null;
+  for (const p of room.players.values()) {
+    if (hash && p.seatTokenHash && timingSafeEqual(hash, p.seatTokenHash)) return p;
+    if (identity.userId && p.identity.userId === identity.userId) return p;
+  }
+  const wanted = name?.trim().toLowerCase();
+  if (!wanted) return undefined;
+  for (const p of room.players.values()) {
+    if (p.disconnectedAt !== null && p.displayName.toLowerCase() === wanted) return p;
+  }
+  return undefined;
+}
+
+/** Puts this socket in the seat: a new one, the same one again, or one taken back from a dead or older socket. */
+function takeSeat(room: MpRoom, seat: MpPlayer, playerId: string): void {
+  if (seat.playerId !== playerId) {
+    // The same person on a new socket. The old one is told why, and must not reconnect over this.
+    count('reconnects');
+    const old = sockets.get(seat.playerId);
+    room.players.delete(seat.playerId);
+    playerRooms.delete(seat.playerId);
+    old?.close(4001, 'Opened somewhere else');
+    if (room.hostId === seat.playerId) room.hostId = playerId;
+    seat.playerId = playerId;
+    seat.socket = sockets.get(playerId)!;
+    seat.avatar = avatarChoice.get(playerId) ?? seat.avatar;
+    room.players.set(playerId, seat);
+  }
+  seat.disconnectedAt = null;
+  playerRooms.set(playerId, room.code);
+  room.lastActiveAt = Date.now();
+
+  sendSeatToken(seat);
+  sendCatchUp(room, playerId);
+  broadcastRoomState(room);
+}
 
 /**
  * Takes or retakes an event seat.
@@ -901,17 +965,18 @@ async function joinEvent(
   identity: Identity,
   nickname: string | undefined,
   password: string,
+  seatToken?: string,
 ): Promise<void> {
   const event = room.event!;
   const seatKey = seatKeyFor(identity, playerId);
   if (room.kicked.has(seatKey)) return sendError(playerId, 'The host removed you from this event.');
   if (room.phase === 'finished') return sendError(playerId, 'That event has ended.');
-  if (room.locked && !room.seats.has(seatKey) && identity.userId !== event.ownerUserId) {
+
+  const seat = room.seats.get(seatKey) ?? seatToReclaim(room, identity, seatToken);
+  const isOwner = identity.userId === event.ownerUserId;
+  if (room.locked && !seat && !isOwner) {
     return sendError(playerId, 'The host has closed entry to this event.');
   }
-
-  const seat = room.seats.get(seatKey);
-  const isOwner = identity.userId === event.ownerUserId;
   if (!seat) {
     const now = Date.now();
     const attemptKey = `${room.code}:${seatKey}`;
@@ -939,6 +1004,9 @@ async function joinEvent(
     const displayName = await resolveDisplayName(playerId, identity, nickname);
     if (!displayName || !sockets.has(playerId)) return;
     if (room.seats.has(seatKey)) return joinEvent(room, playerId, identity, nickname, password);
+    // Past the password: a new device may take back a disconnected seat under the same name.
+    const byName = seatToReclaim(room, identity, undefined, displayName);
+    if (byName) return takeSeat(room, byName, playerId);
     if (room.seats.size >= room.maxPlayers) return sendError(playerId, 'This event is full.');
 
     const player: MpPlayer = {
@@ -963,26 +1031,10 @@ async function joinEvent(
     };
     room.seats.set(seatKey, player);
     room.players.set(playerId, player);
-  } else if (seat.playerId !== playerId) {
-    // The same person on a new socket. The old one is told why, and must not reconnect over this.
-    count('reconnects');
-    const old = sockets.get(seat.playerId);
-    room.players.delete(seat.playerId);
-    playerRooms.delete(seat.playerId);
-    old?.close(4001, 'Opened somewhere else');
-    seat.playerId = playerId;
-    seat.socket = sockets.get(playerId)!;
-    seat.disconnectedAt = null;
-    seat.avatar = avatarChoice.get(playerId) ?? seat.avatar;
-    room.players.set(playerId, seat);
+    takeSeat(room, player, playerId);
   } else {
-    seat.disconnectedAt = null;
+    takeSeat(room, seat, playerId);
   }
-  playerRooms.set(playerId, room.code);
-  room.lastActiveAt = Date.now();
-
-  sendCatchUp(room, playerId);
-  broadcastRoomState(room);
 }
 
 /** A TV screen: it sees everything a player does and the music, and never answers. */
@@ -1071,10 +1123,15 @@ function sendCatchUp(room: MpRoom, playerId: string): void {
     sendTo(playerId, scoresFrame(room));
   }
   if (room.phase === 'round-reveal') sendTo(playerId, roundEndFrame(room));
+  if (room.phase === 'finished' && player) sendTo(playerId, gameOverFrame(room));
   if (room.paused) sendTo(playerId, { type: 'paused', remainingMs: room.paused.remainingMs });
 }
 
-/** A dead socket, as opposed to a player choosing to leave. Only events keep the seat. */
+/**
+ * A dead socket, as opposed to a player choosing to leave: the seat stays, marked disconnected,
+ * for takeSeat to hand back. A friends' room keeps the old id in playerRooms so the sweep can
+ * still leaveRoom a seat nobody came back to.
+ */
 function dropFromRoom(playerId: string): void {
   const code = playerRooms.get(playerId);
   const room = code ? rooms.get(code) : undefined;
@@ -1082,10 +1139,12 @@ function dropFromRoom(playerId: string): void {
     playerRooms.delete(playerId);
     return;
   }
-  if (!room?.event || room.phase === 'finished') return leaveRoom(playerId);
+  if (!room || (room.event && room.phase === 'finished')) return leaveRoom(playerId);
 
-  playerRooms.delete(playerId);
-  if (room.hostId === playerId) room.hostId = '';
+  if (room.event) {
+    playerRooms.delete(playerId);
+    if (room.hostId === playerId) room.hostId = '';
+  }
   const player = room.players.get(playerId);
   if (player) player.disconnectedAt = Date.now();
   room.lastActiveAt = Date.now();
@@ -1105,8 +1164,8 @@ function resolveRoundIfComplete(room: MpRoom): void {
       return;
     }
   }
-  // Nobody connected at all is an empty hall, not a finished round: let the clock decide.
-  if (room.event && ![...room.players.values()].some((p) => p.disconnectedAt === null)) return;
+  // Nobody connected at all is an empty hall (or one reloading phone), not a finished round: let the clock decide.
+  if (![...room.players.values()].some((p) => p.disconnectedAt === null)) return;
   endRound(room);
 }
 
@@ -1364,7 +1423,8 @@ export function leaveRoom(playerId: string): void {
   }
 
   if (room.hostId === playerId) {
-    const next = room.players.values().next().value as MpPlayer | undefined;
+    const all = [...room.players.values()];
+    const next = all.find((p) => p.disconnectedAt === null) ?? all[0];
     if (next) {
       next.isHost = true;
       room.hostId = next.playerId;
@@ -1374,11 +1434,8 @@ export function leaveRoom(playerId: string): void {
   // A player leaving mid-round might have been the only one still guessing — check whether
   // the round can now be resolved early.
   if (room.phase === 'playing') {
-    const remaining = [...room.players.values()].filter((p) => !p.roundAnswered);
-    if (remaining.length === 0) {
-      endRound(room);
-      return;
-    }
+    resolveRoundIfComplete(room);
+    if (room.phase !== 'playing') return;
   }
 
   broadcastRoomState(room);
@@ -1703,7 +1760,7 @@ function startRound(room: MpRoom, roundIndex: number): void {
 
 function sendRoundStart(room: MpRoom, player: MpPlayer): void {
   // Seeded on the seat, which a reconnect keeps, so the answers do not move under someone's finger.
-  const seed = room.event ? player.seatKey : player.playerId;
+  const seed = player.seatKey;
   // Host-only audio: a player's device is never told what to play, not merely told not to.
   const hearsAudio = !room.hostOnlyAudio || player.playerId === room.hostId;
   sendRoundFrame(room, player.playerId, seed, hearsAudio);
@@ -1933,7 +1990,15 @@ function finishGame(room: MpRoom): void {
     );
     room.gamesPlayed += 1;
   }
-  broadcast(room, {
+  broadcast(room, gameOverFrame(room, scores));
+
+  if (room.duel && !room.duel.settled) {
+    void settleDuelRoomFromScores(room);
+  }
+}
+
+function gameOverFrame(room: MpRoom, scores = buildScores(room, true)): Record<string, unknown> {
+  return {
     type: 'game_over',
     scores,
     winner: computeWinner(scores),
@@ -1948,11 +2013,7 @@ function finishGame(room: MpRoom): void {
       albumArtUrl: track.albumArtUrl,
       previewUrl: room.previewUrls[index] ?? null,
     })),
-  });
-
-  if (room.duel && !room.duel.settled) {
-    void settleDuelRoomFromScores(room);
-  }
+  };
 }
 
 /** Back to the lobby with every score at zero, for the host to start the real game. */
@@ -2345,6 +2406,16 @@ export function sweepEmptyRooms(): void {
     if (room.event) {
       sweepEventRoom(room, now);
       continue;
+    }
+    // Outside a game a seat nobody came back to is given up, so a lobby or results screen
+    // does not wait on a ghost host. leaveRoom hands the host on and empties the room.
+    if (room.phase === 'lobby' || room.phase === 'finished') {
+      for (const p of [...room.players.values()]) {
+        if (p.disconnectedAt !== null && now - p.disconnectedAt > LOBBY_SEAT_GRACE_MS) {
+          leaveRoom(p.playerId);
+        }
+      }
+      if (!rooms.has(room.code)) continue;
     }
     if (room.players.size === 0 && now - room.createdAt > MP_EMPTY_ROOM_TTL_MS) {
       destroyRoom(room);

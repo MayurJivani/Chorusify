@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useParams, Link, useLocation } from 'react-router-dom';
 import { searchArtistTracks } from '../api/artists';
 import { searchCategoryTracks } from '../api/categories';
-import { useMultiplayerGame } from '../features/multiplayer/useMultiplayerGame';
+import { savedSeatToken, useMultiplayerGame } from '../features/multiplayer/useMultiplayerGame';
 import { MultiplayerLobby } from '../features/multiplayer/MultiplayerLobby';
 import { MultiplayerGame } from '../features/multiplayer/MultiplayerGame';
 import { MultiplayerResults } from '../features/multiplayer/MultiplayerResults';
@@ -36,7 +36,10 @@ export function MultiplayerRoomPage() {
   );
   const urlJoinRef = useRef(urlName !== '');
   const [name, setName] = useState(urlName);
-  const [nickname, setNickname] = useState<string | null>(autoJoin ? hostName : urlName || null);
+  // A saved seat for this room joins straight back in: the server knows the name.
+  const [nickname, setNickname] = useState<string | null>(
+    autoJoin ? hostName : urlName || (savedSeatToken(code) ? '' : null),
+  );
   const [nameError, setNameError] = useState<string | null>(null);
   const [avatar, setAvatar] = useState<AvatarId>(savedAvatar);
   const [password, setPassword] = useState('');
@@ -283,27 +286,6 @@ export function MultiplayerRoomPage() {
     );
   }
 
-  // The server only lets you into an ordinary room while it's in the lobby — a dropped socket during
-  // the game means you're out, so show that honestly instead of a broken spinner. Events keep your
-  // seat and carry on reconnecting.
-  if (connectionStatus === 'closed' && room && room.phase !== 'lobby' && !room.event) {
-    return (
-      <Centered>
-        <div className="glass flex max-w-md flex-col items-center gap-4 rounded-2xl p-6 text-center">
-          <p className="text-2xl">📡</p>
-          <h1 className="text-lg font-bold text-white">Lost connection</h1>
-          <p className="text-sm text-slate-400">
-            The game was already in progress, so the server couldn&apos;t put you back in the room.
-            Spectate-free for now.
-          </p>
-          <Link to="/multiplayer" className="btn-primary w-full !rounded-xl">
-            Back to multiplayer
-          </Link>
-        </div>
-      </Centered>
-    );
-  }
-
   if (gameOver && room) {
     return (
       <MultiplayerResults
@@ -319,7 +301,8 @@ export function MultiplayerRoomPage() {
     );
   }
 
-  if (round && room && (connectionStatus !== 'closed' || room.event)) {
+  // The server keeps the seat through a dropped socket: stay on the game, marked reconnecting.
+  if (round && room) {
     return (
       <MultiplayerGame
         room={room}

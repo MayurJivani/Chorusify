@@ -150,6 +150,20 @@ const FINAL_CLOSE_CODES = new Set([4001, 4002, 4003]);
 const RECONNECT_BASE_MS = 800;
 const RECONNECT_MAX_MS = 15_000;
 const CLOCK_SAMPLES = 5;
+/** {code, token} of the last seat taken. localStorage, so a closed browser can still take it back. */
+const SEAT_STORE = 'chorus-seat';
+
+export function savedSeatToken(code: string): string | null {
+  try {
+    const seat = JSON.parse(localStorage.getItem(SEAT_STORE) ?? 'null') as {
+      code?: string;
+      token?: string;
+    } | null;
+    return seat?.code === code && seat.token ? seat.token : null;
+  } catch {
+    return null;
+  }
+}
 
 function snapshotScores(room: MultiplayerRoomSnapshot): MultiplayerScoreEntry[] {
   return room.players.map((p) => ({
@@ -213,8 +227,8 @@ export function useMultiplayerGame(
           setRoom(snapshot);
           setErrorCode(null);
           setPaused(snapshot.paused ?? false);
-          // Membership changes arrive mid-round in an event, and must not wipe the running round.
-          if (!snapshot.event || snapshot.phase === 'lobby') {
+          // Membership changes (and reconnects) arrive mid-game, and must not wipe the running round.
+          if (snapshot.phase === 'lobby' || (!snapshot.event && snapshot.phase === 'starting')) {
             scoresStore.set({ rows: snapshotScores(snapshot) });
             setGameOver(null);
             setRoundEnd(null);
@@ -266,6 +280,16 @@ export function useMultiplayerGame(
           });
           break;
         }
+        case 'seat':
+          try {
+            localStorage.setItem(
+              SEAT_STORE,
+              JSON.stringify({ code: codeRef.current, token: raw.token }),
+            );
+          } catch {
+            /* localStorage unavailable */
+          }
+          break;
         case 'stage':
           setStageIndex(raw.stageIndex as number);
           break;
@@ -416,6 +440,8 @@ export function useMultiplayerGame(
         if (nicknameRef.current) join.nickname = nicknameRef.current;
         if (password) join.password = password;
         if (optionsRef.current.avatar) join.avatar = optionsRef.current.avatar;
+        const seatToken = savedSeatToken(codeRef.current);
+        if (seatToken) join.seatToken = seatToken;
         ws.send(JSON.stringify(join));
       }
       // A few samples spread out, so one slow moment does not decide this device's clock offset.
@@ -453,23 +479,21 @@ export function useMultiplayerGame(
     };
   }, [connect, nickname]);
 
-  // In an ordinary room, reconnect while still in (or before) the lobby: a dropped socket mid-game
-  // is a hard exit, matching the server's "can't join a game in progress" rule. An event keeps your
-  // seat, so there it keeps trying. Backoff with full jitter, because when a venue's wifi blips
-  // every phone in the room comes back at the same moment.
+  // The server keeps the seat through a dropped socket, so keep trying, with the saved seat token.
+  // Backoff with full jitter, because when a venue's wifi blips every phone in the room comes back
+  // at the same moment.
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (nickname === null) return;
     if (connectionStatus !== 'closed') return;
     if (finalCloseRef.current) return;
     const isEvent = !!room?.event || !!options.hostEventId || !!options.watchKey;
-    if (room && room.phase !== 'lobby' && !isEvent) return;
     if (isEvent && room?.phase === 'finished') return;
     if (['password_required', 'wrong_password', 'screen_refused'].includes(errorCode ?? '')) return;
     const attempt = attemptsRef.current;
     attemptsRef.current = attempt + 1;
-    const ceiling = isEvent ? Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** attempt) : 0;
-    const delay = isEvent ? RECONNECT_BASE_MS / 2 + Math.random() * ceiling : RECONNECT_BASE_MS;
+    const ceiling = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** attempt);
+    const delay = RECONNECT_BASE_MS / 2 + Math.random() * ceiling;
     reconnectTimerRef.current = setTimeout(() => connect(), delay);
     return () => {
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
@@ -495,6 +519,11 @@ export function useMultiplayerGame(
   const leave = useCallback(() => {
     finalCloseRef.current = true;
     send({ type: 'leave_room' });
+    try {
+      localStorage.removeItem(SEAT_STORE);
+    } catch {
+      /* localStorage unavailable */
+    }
     wsRef.current?.close();
   }, [send]);
   const hostCommand = useCallback(

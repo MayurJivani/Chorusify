@@ -9,6 +9,7 @@ import {
   __getRoomPhase,
   __getCurrentTrack,
   __setClassicEnabled,
+  sweepEmptyRooms,
   MP_CHOICE_OPTIONS,
   MP_ROUND_DURATION_MS,
   MP_REVEAL_DURATION_MS,
@@ -487,13 +488,175 @@ describe('multiplayerService round flow', () => {
     expect(winner?.playerId).toBe('host');
   });
 
-  it('cleans up connections on unregister', async () => {
+  it('cleans up connections on unregister, once the seat has had its grace', async () => {
     const { code } = await createRoom(queenSource());
     const host = register('host', 'hostaaaa');
     await join('host', code);
     unregisterConnection('host');
     expect(host.closed).toBe(false);
+    // A reload must find the seat, so the room outlives the socket for a while.
+    expect(__getRoom(code)?.players[0]?.connected).toBe(false);
+    vi.setSystemTime(Date.now() + 3 * 60 * 1000);
+    sweepEmptyRooms();
     expect(__getRoom(code)).toBeNull();
+  });
+});
+
+describe('getting a seat back', () => {
+  type Snapshot = {
+    hostId: string;
+    players: Array<{ playerId: string; displayName: string; connected?: boolean }>;
+  };
+  const tokenOf = (socket: FakeSocket) => lastOf(socket, 'seat')?.token as string;
+
+  async function gameInReveal() {
+    const { code } = await createRoom(queenSource());
+    const host = register('host', 'hostaaaa');
+    const guest = register('guest', 'guestbbbb');
+    await join('host', code, 'Alex');
+    await join('guest', code, 'Sam');
+    handleClientMessage('host', { type: 'start_game' });
+    await vi.advanceTimersByTimeAsync(0);
+    guessCorrect('host', code);
+    guessWrong('guest');
+    return { code, host, guest };
+  }
+
+  it('gives each player a secret seat token on join', async () => {
+    const { code } = await createRoom(queenSource());
+    const a = register('a', 'aaaabbbb');
+    const b = register('b', 'ccccdddd');
+    await join('a', code);
+    await join('b', code);
+    expect(tokenOf(a)).toMatch(/^[\w-]{20,}$/);
+    expect(tokenOf(a)).not.toBe(tokenOf(b));
+    // Sent to its holder only.
+    expect(b.sent.some((m) => m.token === tokenOf(a))).toBe(false);
+  });
+
+  it('keeps a dropped seat mid-game and hands it back, score and host role, to its token', async () => {
+    const { code, host, guest } = await gameInReveal();
+    const token = tokenOf(host);
+    unregisterConnection('host');
+
+    let state = lastOf(guest, 'room_state')!.room as Snapshot;
+    expect(state.players.find((p) => p.playerId === 'host')?.connected).toBe(false);
+    expect(__getRoomPhase(code)).toBe('round-reveal');
+
+    // A reload: new socket, new session even, same token.
+    const back = register('host2', 'otherguest');
+    await handleClientMessage('host2', { type: 'join_room', code, seatToken: token });
+
+    state = lastOf(back, 'room_state')!.room as Snapshot;
+    expect(state.hostId).toBe('host2');
+    expect(state.players).toHaveLength(2);
+    expect(state.players.find((p) => p.playerId === 'host2')).toMatchObject({
+      displayName: 'Alex',
+      connected: true,
+    });
+    // The running round is replayed to them, with their own score in it.
+    expect(lastOf(back, 'round_start')).toBeDefined();
+    const scores = lastOf(back, 'round_end')!.scores as MpScoreEntry[];
+    expect(scores.find((s) => s.playerId === 'host2')?.score).toBeGreaterThan(0);
+    // A fresh token replaces the old one.
+    expect(tokenOf(back)).not.toBe(token);
+
+    // Still host: it can skip the reveal.
+    handleClientMessage('host2', { type: 'next_round' });
+    expect(lastOf(back, 'round_start')?.roundIndex).toBe(1);
+  });
+
+  it('lets a token take over its own live seat, closing the old socket', async () => {
+    const { code, host } = await gameInReveal();
+    const tab = register('tab2', 'hostaaaa');
+    await handleClientMessage('tab2', { type: 'join_room', code, seatToken: tokenOf(host) });
+    expect(host.closed).toBe(true);
+    expect((lastOf(tab, 'room_state')!.room as Snapshot).players).toHaveLength(2);
+  });
+
+  it('ignores a wrong token', async () => {
+    const { code } = await gameInReveal();
+    const stranger = register('x', 'strangerx');
+    await handleClientMessage('x', {
+      type: 'join_room',
+      code,
+      seatToken: 'not-a-real-token-at-all',
+    });
+    expect(lastOf(stranger, 'error')?.message).toContain('already in progress');
+  });
+
+  it('gives a seat back by name only while that seat is disconnected', async () => {
+    const { code, guest } = await gameInReveal();
+
+    // Sam is still connected: the name alone must not take the seat.
+    const thief = register('thief', 'thiefxxxx');
+    await join('thief', code, 'sam');
+    expect(lastOf(thief, 'error')?.message).toContain('already in progress');
+    expect(guest.closed).toBe(false);
+
+    // Sam's phone dies; Sam comes back on another device under the same name.
+    unregisterConnection('guest');
+    const phone = register('phone', 'newphone1');
+    await join('phone', code, 'Sam');
+    const state = lastOf(phone, 'room_state')!.room as Snapshot;
+    expect(state.players.map((p) => p.playerId).sort()).toEqual(['host', 'phone']);
+    expect(tokenOf(phone)).toBeTruthy();
+  });
+
+  it('lets the same account (Club included) take its seat back', async () => {
+    const { code } = await createRoom(queenSource());
+    registerConnection({
+      playerId: 'u1',
+      socket: new FakeSocket(),
+      identity: { userId: 'user-1', guestId: null },
+    });
+    register('other', 'otherxxxx');
+    await join('u1', code, 'Mayur');
+    await join('other', code);
+    handleClientMessage('u1', { type: 'start_game' });
+    await vi.advanceTimersByTimeAsync(0);
+    unregisterConnection('u1');
+
+    const laptop = new FakeSocket();
+    registerConnection({
+      playerId: 'u1b',
+      socket: laptop,
+      identity: { userId: 'user-1', guestId: null },
+    });
+    await handleClientMessage('u1b', { type: 'join_room', code });
+    expect((lastOf(laptop, 'room_state')!.room as Snapshot).hostId).toBe('u1b');
+  });
+
+  it('frees the seat on an intentional leave', async () => {
+    const { code } = await createRoom(queenSource());
+    const a = register('a', 'aaaabbbb');
+    register('b', 'ccccdddd');
+    await join('a', code, 'Alex');
+    await join('b', code);
+    const token = tokenOf(a);
+    handleClientMessage('a', { type: 'leave_room' });
+
+    const again = register('a2', 'aaaabbbb');
+    await handleClientMessage('a2', {
+      type: 'join_room',
+      code,
+      seatToken: token,
+      nickname: 'Alex',
+    });
+    const state = lastOf(again, 'room_state')!.room as Snapshot;
+    // A new seat, not the old one: the old one is gone, and b is host now.
+    expect(state.hostId).toBe('b');
+    expect(state.players.map((p) => p.playerId).sort()).toEqual(['a2', 'b']);
+  });
+
+  it('does not end a round early just because everyone dropped', async () => {
+    const { code } = await createRoom(queenSource());
+    register('solo', 'soloaaaa');
+    await join('solo', code);
+    handleClientMessage('solo', { type: 'start_game' });
+    await vi.advanceTimersByTimeAsync(0);
+    unregisterConnection('solo');
+    expect(__getRoomPhase(code)).toBe('playing');
   });
 });
 

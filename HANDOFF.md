@@ -1,5 +1,20 @@
 # Handoff
 
+## Rejoin a room (branch `rejoin`)
+
+- Every join gets a `seat` frame with a secret token (rotated on each join; the server keeps
+  only its SHA-256). The client stores `{code, token}` in localStorage (`chorus-seat`) and sends
+  it as `seatToken` in `join_room`, so a reload, a closed browser or a new network goes back into
+  the same seat with score and host role. The room page auto-joins when a token for the code is saved.
+- A dropped socket no longer frees a friends' room seat: it is marked disconnected for the whole
+  game, and rounds stop waiting for it. In the lobby and on the results screen a seat nobody takes
+  back within 2 minutes is given up (same grace as events), which also hands on the host.
+- A seat is taken back by its token or the same account (Club logins included) at any time, and
+  by the same name only while it is disconnected. Events use the same path; a name reclaim there
+  comes after the password check.
+- `leave_room` still frees the seat. A duel is forfeited only by that explicit leave now; a
+  closed tab plays on to the end and is settled by score.
+
 ## 2026-12-25 maintenance pass (branch `swarm/2026-12-25`)
 
 ### What changed
