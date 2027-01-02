@@ -251,7 +251,6 @@ function Lobby({
             style={{ width: 'calc(38*var(--u))', height: 'calc(38*var(--u))' }}
           />
         </div>
-        <p className="text-[calc(2*var(--u))] text-slate-300">{window.location.host}/room</p>
         <p className="font-mono text-[calc(7*var(--u))] font-black leading-none tracking-[0.2em] text-chorusify-accent2">
           {code}
         </p>

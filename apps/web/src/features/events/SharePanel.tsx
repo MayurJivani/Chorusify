@@ -11,7 +11,7 @@ interface SharePanelProps {
 }
 
 /**
- * The join code, as a QR, a link and something to download. Memoised because the screens it sits
+ * The join code, as a QR and something to download. Memoised because the screens it sits
  * on tick every second, and the QR is the one thing there that is costly to redraw. The link never
  * carries an event's password: anyone who photographs the screen gets the link, not the door code.
  */
@@ -31,7 +31,7 @@ export const SharePanel = memo(function SharePanel({
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
-      /* clipboard unavailable; the link is on screen to copy by hand */
+      /* clipboard unavailable */
     }
   }, [url]);
 
@@ -67,15 +67,22 @@ export const SharePanel = memo(function SharePanel({
       >
         {code}
       </p>
-      <p className="break-all text-xs text-slate-400">{url}</p>
       {needsPassword && (
         <p className="text-xs text-slate-300">Players also need the password you set.</p>
       )}
       <div className="flex w-full gap-2">
-        <button type="button" onClick={copy} className="btn-primary flex-1 !rounded-xl !px-3 !py-2 !text-sm">
+        <button
+          type="button"
+          onClick={copy}
+          className="btn-primary flex-1 !rounded-xl !px-3 !py-2 !text-sm"
+        >
           {copied ? 'Copied' : 'Copy invite link'}
         </button>
-        <button type="button" onClick={download} className="btn-secondary flex-1 !rounded-xl !px-3 !py-2 !text-sm">
+        <button
+          type="button"
+          onClick={download}
+          className="btn-secondary flex-1 !rounded-xl !px-3 !py-2 !text-sm"
+        >
           Download QR
         </button>
       </div>
