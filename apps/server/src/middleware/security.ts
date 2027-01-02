@@ -19,7 +19,8 @@ export function applySecurityMiddleware(app: Express): void {
            * script. The narrower fix is for the library to load a same-origin worklet file
            * instead of a Blob, which is an upstream change to Knock rather than a local one.
            */
-          scriptSrc: ["'self'", 'blob:'],
+          // club.futile.studio serves party.js, the Futile Party helper, and answers its polls.
+          scriptSrc: ["'self'", 'blob:', 'https://club.futile.studio'],
           // Worklets and workers fall back to script-src in some browsers and worker-src in
           // others; setting both means the policy does not depend on which.
           workerSrc: ["'self'", 'blob:'],
@@ -33,7 +34,7 @@ export function applySecurityMiddleware(app: Express): void {
           // injected script exfiltrate over a WebSocket the rest of this policy is careful to
           // prevent. Multiplayer's socket is attached to this same server, so same-origin is
           // all it ever needs — browsers match a same-origin ws://wss:// URL against 'self'.
-          connectSrc: ["'self'"],
+          connectSrc: ["'self'", 'https://club.futile.studio'],
           frameSrc: ["'self'", 'https://www.youtube.com'],
           objectSrc: ["'none'"],
           frameAncestors: ["'none'"],

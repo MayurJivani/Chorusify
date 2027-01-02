@@ -31,8 +31,15 @@ export function MultiplayerRoomPage() {
   const { user, loading: sessionLoading } = useSession();
   const autoJoin = location.state?.autoJoin === true;
   const hostName = typeof location.state?.hostName === 'string' ? location.state.hostName : '';
+  // A Futile Party phone joins under its party name, the same way a ?name= link does.
   const [urlName] = useState(() =>
-    (new URLSearchParams(location.search).get('name') ?? '').trim().slice(0, 24),
+    (
+      new URLSearchParams(location.search).get('name') ??
+      (window.FutileParty?.active ? window.FutileParty.name : null) ??
+      ''
+    )
+      .trim()
+      .slice(0, 24),
   );
   const urlJoinRef = useRef(urlName !== '');
   const [name, setName] = useState(urlName);
@@ -97,6 +104,31 @@ export function MultiplayerRoomPage() {
     password: submittedPassword,
     avatar,
   });
+
+  // The party's host screen: announce the room, let the party skip the reveal like the host can.
+  const partyHost = !!room && selfId === room.hostId && !room.event && !!window.FutileParty?.isHost;
+  const roomCode = room?.code;
+  useEffect(() => {
+    if (!partyHost || !roomCode) return;
+    window.FutileParty?.room(roomCode);
+    window.FutileParty?.caps(['skip']);
+    window.FutileParty?.on('skip', nextRound);
+  }, [partyHost, roomCode, nextRound]);
+
+  // Once per finished game; "Play again" brings a new gameOver object.
+  useEffect(() => {
+    if (!partyHost || !gameOver) return;
+    window.FutileParty?.results(
+      gameOver.scores.map((s) => ({ name: s.displayName, score: s.score })),
+      {
+        rounds: gameOver.songs.length,
+        highlights: gameOver.winner
+          ? [`${gameOver.winner.displayName} won with ${gameOver.winner.score} points`]
+          : [],
+        over: true,
+      },
+    );
+  }, [partyHost, gameOver]);
 
   // Back to the form with the reason. An account's own name is changed on the profile page instead.
   // A ?name= link joins once on its own; if that fails it falls back to the form.

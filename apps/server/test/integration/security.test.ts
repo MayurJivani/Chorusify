@@ -55,13 +55,10 @@ describe('security fixes', () => {
       .send({ currentPassword: 'correct horse battery staple', newPassword: '12345678' });
     expect(weak.status).toBe(400);
 
-    const ok = await agent
-      .patch('/api/profile/password')
-      .set('X-CSRF-Token', csrf)
-      .send({
-        currentPassword: 'correct horse battery staple',
-        newPassword: 'a much better phrase 77',
-      });
+    const ok = await agent.patch('/api/profile/password').set('X-CSRF-Token', csrf).send({
+      currentPassword: 'correct horse battery staple',
+      newPassword: 'a much better phrase 77',
+    });
     expect(ok.status).toBe(200);
 
     expect(await db.select().from(sessions).where(eq(sessions.userId, id))).toHaveLength(1);
@@ -76,6 +73,13 @@ describe('security fixes', () => {
     expect(isProxyableImageUrl('https://dzcdn.net.evil.com/x.jpg')).toBe(false);
     expect(isProxyableImageUrl('http://cdn-images.dzcdn.net/x.jpg')).toBe(false);
     expect(isProxyableImageUrl('https://169.254.169.254/latest')).toBe(false);
+  });
+
+  it('the CSP lets the Futile Party helper load and poll, and nothing wider', async () => {
+    const res = await request(app).get('/api/csrf-token');
+    const csp = res.headers['content-security-policy'];
+    expect(csp).toMatch(/script-src [^;]*https:\/\/club\.futile\.studio/);
+    expect(csp).toMatch(/connect-src 'self' https:\/\/club\.futile\.studio;/);
   });
 
   it('rate limits key on the Cloudflare client address, not the proxy', () => {
