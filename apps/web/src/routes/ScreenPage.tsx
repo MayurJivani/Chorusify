@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { QRCodeCanvas } from 'qrcode.react';
+import { PhoneGate } from '../features/events/PhoneGate';
 import { SyncedAudio } from '../features/events/SyncedAudio';
 import { Disc, LabelCount } from '../features/game/Disc';
 import { Avatar } from '../features/multiplayer/MultiplayerScoreboard';
@@ -43,26 +44,28 @@ export function ScreenPage() {
 
   if (!started) {
     return (
-      <Shell>
-        <div className="flex flex-col items-center gap-8 text-center">
-          <Disc size="min(38vh, 60vw)" arm />
-          <button
-            type="button"
-            onClick={() => {
-              // The tap the browser needs before it will play sound, and a chance to fill the screen.
-              ensureMediaUnlocked();
-              void document.documentElement.requestFullscreen?.().catch(() => undefined);
-              setStarted(true);
-            }}
-            className="btn-primary !rounded-2xl !px-10 !py-4 !text-[calc(2.2*var(--u))]"
-          >
-            Start the screen
-          </button>
-          <p className="text-[calc(1.8*var(--u))] text-slate-400">
-            Connect this device to the speakers for the music.
-          </p>
-        </div>
-      </Shell>
+      <PhoneGate code={code.toUpperCase()}>
+        <Shell>
+          <div className="flex flex-col items-center gap-8 text-center">
+            <Disc size="min(38vh, 60vw)" arm />
+            <button
+              type="button"
+              onClick={() => {
+                // The tap the browser needs before it will play sound, and a chance to fill the screen.
+                ensureMediaUnlocked();
+                void document.documentElement.requestFullscreen?.().catch(() => undefined);
+                setStarted(true);
+              }}
+              className="btn-primary !rounded-2xl !px-10 !py-4 !text-[calc(2.2*var(--u))]"
+            >
+              Start the screen
+            </button>
+            <p className="text-[calc(1.8*var(--u))] text-slate-400">
+              Connect this device to the speakers for the music.
+            </p>
+          </div>
+        </Shell>
+      </PhoneGate>
     );
   }
 
@@ -93,7 +96,7 @@ export function ScreenPage() {
           <h1 className="truncate text-[calc(3.2*var(--u))] font-black tracking-tight text-white">
             {room.event?.name ?? room.label}
           </h1>
-          <div className="flex items-center gap-4 text-[calc(1.9*var(--u))] text-slate-300">
+          <div className="flex shrink-0 items-center gap-4 whitespace-nowrap text-[calc(1.9*var(--u))] text-slate-300">
             {connectionStatus !== 'open' && <span className="text-amber-300">Reconnecting…</span>}
             <span>
               <span className="font-bold tabular-nums text-white">{count}</span> playing
@@ -119,7 +122,7 @@ export function ScreenPage() {
           <motion.div
             key={`round-${round.roundIndex}-${roundEnd ? 'reveal' : 'play'}`}
             {...fade}
-            className="grid w-full grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-[4vw]"
+            className="grid w-full grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] items-center gap-[4vw] portrait:grid-cols-1"
           >
             {roundEnd ? (
               <Reveal
@@ -209,11 +212,8 @@ const fade = {
 function Shell({ children, top }: { children: React.ReactNode; top?: React.ReactNode }) {
   return (
     // One unit for every size on the screen: a hundredth of the height, or less on a narrow display,
-    // so a portrait tablet or a squarer projector does not overflow.
-    <main
-      style={{ ['--u' as string]: 'min(1vh, 0.62vw)' }}
-      className="relative flex h-dvh w-full items-center justify-center overflow-hidden bg-chorusify-bg px-[4vw] py-[calc(11*var(--u))] text-white"
-    >
+    // so a squarer projector does not overflow. Portrait screens stack, grow the unit and scroll.
+    <main className="relative flex h-dvh w-full items-center justify-center overflow-hidden [--u:min(1vh,0.62vw)] portrait:h-auto portrait:min-h-dvh portrait:[--u:min(0.75vh,1.5vw)] bg-chorusify-bg px-[4vw] py-[calc(11*var(--u))] text-white">
       {/* One soft wash of colour behind everything, painted once. */}
       <div
         aria-hidden="true"
@@ -240,7 +240,7 @@ function Lobby({
 }) {
   const joinUrl = `${window.location.origin}/room/${code}`;
   return (
-    <div className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-[5vw]">
+    <div className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-[5vw] portrait:grid-cols-1 portrait:justify-items-center">
       <div className="flex flex-col items-center gap-[calc(2*var(--u))]">
         <div className="rounded-[calc(2*var(--u))] bg-white p-[calc(1.6*var(--u))] shadow-2xl shadow-black/50">
           <QRCodeCanvas
@@ -282,7 +282,7 @@ function Lobby({
                 className="flex items-center gap-[calc(0.8*var(--u))] rounded-full bg-white/[0.07] py-[calc(0.6*var(--u))] pl-[calc(0.6*var(--u))] pr-[calc(1.4*var(--u))] text-[calc(1.9*var(--u))] text-slate-100"
               >
                 <Avatar name={p.name} avatar={p.avatar} size={28} />
-                <span className="max-w-[16vw] truncate">{p.name}</span>
+                <span className="max-w-[16vw] truncate portrait:max-w-[40vw]">{p.name}</span>
               </motion.li>
             ))}
           </AnimatePresence>
@@ -470,7 +470,7 @@ function Reveal({
           <span className="absolute inset-0 rounded-[calc(1*var(--u))] bg-white/10" />
         )}
       </div>
-      <div className="max-w-[40vw]">
+      <div className="max-w-[40vw] portrait:max-w-[85vw]">
         <p className="line-clamp-2 text-[calc(4.6*var(--u))] font-black leading-tight">{title}</p>
         <p className="mt-[calc(0.6*var(--u))] truncate text-[calc(2.6*var(--u))] text-slate-300">
           {artist}
