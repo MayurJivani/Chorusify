@@ -24,6 +24,8 @@
 
 Chorusify plays you a tiny slice of a song and you guess what it is. If you miss, you hear a bit more: `1s, 2s, 4s, 7s, 11s, 16s`. The music comes from Deezer's 30 second previews, and the song bank holds a few thousand originals (see [docs/SONG-BANK.md](docs/SONG-BANK.md)).
 
+You can sign in with a password, a link sent by email, or your Futile Club account from [club.futile.studio](https://club.futile.studio). Forgotten passwords are reset by email too.
+
 <p align="center"><img src=".github/assets/chorusify-d.webp" width="70%" alt="Chorusify home page on desktop"> <img src=".github/assets/chorusify-m.webp" width="24%" alt="Chorusify home page on a phone"></p>
 
 ## Modes
@@ -105,6 +107,10 @@ Server (`apps/server/.env`, checked by `apps/server/src/env.ts` on boot):
 | `CORS_ORIGIN`             | comma separated frontend origins. Needed in dev, empty when same origin     |
 | `ADMIN_EMAIL`             | the one admin account. Unset means nobody is admin                          |
 | `ADMIN_REGISTRATION_OPEN` | `true` only while you create the admin account, then set it back to `false` |
+| `BREVO_API_KEY`           | sends reset and sign-in link mail. Unset means nothing is sent (dev logs the link) |
+| `MAIL_FROM`               | sender address for that mail, optional                                      |
+| `PUBLIC_URL`              | where emailed links and the Club callback point, default `http://localhost:5174` |
+| `CLUB_URL`                | Futile Club sign-in, default `https://club.futile.studio`                   |
 
 Web (`apps/web/.env.local`): `VITE_API_URL`, the API base. Use `/api` when the frontend and API share an origin.
 
